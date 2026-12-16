@@ -11,6 +11,16 @@ import {
   Volume2,
 } from 'lucide-react';
 import { socket } from '../lib/api';
+import {
+  playCallBusy,
+  playCallConnected,
+  playCallEnded,
+  playToggleTick,
+  primeCallSounds,
+  startIncomingRingtone,
+  startOutgoingRingback,
+  stopCallLoops,
+} from '../lib/callSounds';
 import type { User } from '../types';
 
 export interface CallSession {
@@ -283,6 +293,7 @@ export const CallOverlay: React.FC<Props> = ({
   const outCarryRef = useRef<number[]>([]);
   const wakeLockRef = useRef<any>(null);
   const mountedRef = useRef(true);
+  const connectedSoundPlayedRef = useRef(false);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -647,6 +658,7 @@ export const CallOverlay: React.FC<Props> = ({
 
   const cleanup = () => {
     mountedRef.current = false;
+    stopCallLoops();
     releaseWakeLock();
     clearMediaSession();
     if (document.pictureInPictureElement) {
@@ -689,10 +701,13 @@ export const CallOverlay: React.FC<Props> = ({
     }
   };
 
-  const endCall = (notifyPeer = true) => {
+  const endCall = (notifyPeer = true, sound: 'ended' | 'busy' | 'none' = 'ended') => {
     if (notifyPeer) {
       socket.send({ type: 'call:end', target_user_id: session.peer.id });
     }
+    if (sound === 'ended') playCallEnded();
+    else if (sound === 'busy') playCallBusy();
+    else stopCallLoops();
     cleanup();
     onClose();
   };
@@ -947,6 +962,7 @@ export const CallOverlay: React.FC<Props> = ({
           setRemoteRelayVideoLive(false);
         }
       } else if (ev.type === 'call:answer' && pc && ev.answer) {
+        stopCallLoops();
         await pc.setRemoteDescription(new RTCSessionDescription(ev.answer));
         for (const c of pendingIceRef.current) {
           await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
@@ -981,13 +997,30 @@ export const CallOverlay: React.FC<Props> = ({
         }
       } else if (ev.type === 'call:reject') {
         onToast(`${session.peer.display_name} отклонил(а) звонок`);
-        endCall(false);
+        endCall(false, 'busy');
       } else if (ev.type === 'call:end') {
         onToast('Звонок завершён');
-        endCall(false);
+        endCall(false, 'ended');
       }
     });
   }, [session.peer.id]);
+
+  // Call sound effects lifecycle: ringtone, outgoing ringback, connected chime
+  useEffect(() => {
+    if (status === 'ringing' && session.direction === 'incoming') {
+      startIncomingRingtone();
+    } else if (status === 'connecting' && session.direction === 'outgoing') {
+      primeCallSounds();
+      startOutgoingRingback();
+    } else if (status === 'connected') {
+      if (!connectedSoundPlayedRef.current) {
+        connectedSoundPlayedRef.current = true;
+        playCallConnected();
+      } else {
+        stopCallLoops();
+      }
+    }
+  }, [status, session.direction]);
 
   useEffect(() => {
     if (status !== 'connected') return;
@@ -998,6 +1031,8 @@ export const CallOverlay: React.FC<Props> = ({
 
   const acceptCall = async () => {
     if (!session.offer) return;
+    primeCallSounds();
+    stopCallLoops();
     unlockAudio();
     setupMediaSession();
     requestWakeLock();
@@ -1030,6 +1065,7 @@ export const CallOverlay: React.FC<Props> = ({
 
   const rejectCall = () => {
     socket.send({ type: 'call:reject', target_user_id: session.peer.id });
+    playCallEnded();
     cleanup();
     onClose();
   };
@@ -1038,6 +1074,7 @@ export const CallOverlay: React.FC<Props> = ({
     const next = !micMutedRef.current;
     setMicMuted(next);
     micMutedRef.current = next;
+    playToggleTick(!next);
     localStreamRef.current?.getAudioTracks().forEach((t) => {
       t.enabled = !next;
     });
@@ -1091,6 +1128,7 @@ export const CallOverlay: React.FC<Props> = ({
 
         setCamOff(false);
         camOffRef.current = false;
+        playToggleTick(true);
         attachLocalPreview(targetStream);
         socket.send({
           type: 'call:vstate',
@@ -1107,6 +1145,7 @@ export const CallOverlay: React.FC<Props> = ({
     const nextOff = !camOff;
     setCamOff(nextOff);
     camOffRef.current = nextOff;
+    playToggleTick(!nextOff);
     existingTracks.forEach((t) => {
       t.enabled = !nextOff;
     });

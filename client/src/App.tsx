@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getToken, setToken, socket } from './lib/api';
+import { primeCallSounds } from './lib/callSounds';
 import type { Chat, ChatFolder, MainTab, Message, Note, Post, StoryGroup, User } from './types';
 import { AuthScreen } from './components/AuthScreen';
 import { ChatSidebar } from './components/ChatSidebar';
@@ -96,6 +97,24 @@ export default function App() {
     const meta = document.getElementById('meta-theme-color');
     if (meta) meta.setAttribute('content', dark ? '#0E0E0E' : '#FFFFFF');
   }, [dark]);
+
+  // Prime Web Audio sound context on first tap so incoming call ringtones play on iOS/Android
+  useEffect(() => {
+    const unlock = () => {
+      primeCallSounds();
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+    window.addEventListener('pointerdown', unlock, { passive: true });
+    window.addEventListener('touchstart', unlock, { passive: true });
+    window.addEventListener('keydown', unlock, { passive: true });
+    return () => {
+      window.removeEventListener('pointerdown', unlock);
+      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('keydown', unlock);
+    };
+  }, []);
 
   const showToast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
