@@ -115,7 +115,13 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
       setPlaying(false);
     } else {
       window.dispatchEvent(new CustomEvent('quki:voice-play', { detail: url }));
-      a.play().then(() => setPlaying(true)).catch(() => {});
+      a.muted = false;
+      a.play()
+        .then(() => setPlaying(true))
+        .catch(() => {
+          a.load();
+          a.play().then(() => setPlaying(true)).catch(() => {});
+        });
     }
   };
 
@@ -138,6 +144,8 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
       <audio
         ref={audioRef}
         src={url}
+        preload="metadata"
+        playsInline
         onTimeUpdate={() => {
           const a = audioRef.current;
           if (!a || !a.duration) return;
@@ -567,47 +575,67 @@ export const ChatWindow: React.FC<Props> = ({
     }
   };
 
+  const pickRecorderMime = (mode: 'voice' | 'video_note'): string => {
+    if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
+    const candidates =
+      mode === 'video_note'
+        ? ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm']
+        : ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+    return candidates.find((c) => MediaRecorder.isTypeSupported(c)) || '';
+  };
+
   const startRecording = async (mode: 'voice' | 'video_note') => {
     if (recordingMode !== 'none' && recorderRef.current) {
       recCanceledRef.current = false;
-      recorderRef.current.stop();
+      try {
+        recorderRef.current.stop();
+      } catch {}
       setRecordingMode('none');
+      return;
+    }
+    if (typeof MediaRecorder === 'undefined') {
+      onToast('Ваш браузер не поддерживает запись аудио/видео');
       return;
     }
     try {
       const constraints: MediaStreamConstraints =
         mode === 'video_note'
-          ? { audio: true, video: { width: 360, height: 360, facingMode: 'user' } }
-          : { audio: true };
+          ? { audio: true, video: { width: { ideal: 360 }, height: { ideal: 360 }, facingMode: 'user' } }
+          : { audio: { echoCancellation: true, noiseSuppression: true } };
       const stream = await navigator.mediaDevices.getUserMedia(constraints);
       streamRef.current = stream;
       chunksRef.current = [];
       recStartRef.current = Date.now();
       recCanceledRef.current = false;
-      const mimeType =
-        mode === 'video_note'
-          ? MediaRecorder.isTypeSupported('video/webm;codecs=vp8,opus')
-            ? 'video/webm;codecs=vp8,opus'
-            : 'video/webm'
-          : 'audio/webm';
-      const rec = new MediaRecorder(stream, { mimeType });
+
+      const preferredMime = pickRecorderMime(mode);
+      const rec = preferredMime
+        ? new MediaRecorder(stream, { mimeType: preferredMime })
+        : new MediaRecorder(stream);
+
       rec.ondataavailable = (ev) => {
-        if (ev.data.size > 0) chunksRef.current.push(ev.data);
+        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
       };
       rec.onstop = async () => {
         stream.getTracks().forEach((t) => t.stop());
         streamRef.current = null;
         if (recCanceledRef.current) return;
-        const blob = new Blob(chunksRef.current, {
-          type: mode === 'video_note' ? 'video/webm' : 'audio/webm',
-        });
+        const actualMime = rec.mimeType || preferredMime || (mode === 'video_note' ? 'video/webm' : 'audio/webm');
+        const blob = new Blob(chunksRef.current, { type: actualMime });
+        if (blob.size < 200) {
+          onToast('Запись слишком короткая — удерживайте чуть дольше');
+          return;
+        }
+        const ext = actualMime.includes('mp4')
+          ? mode === 'video_note'
+            ? '.mp4'
+            : '.m4a'
+          : actualMime.includes('ogg')
+          ? '.ogg'
+          : '.webm';
         const dur = Math.max(1, Math.round((Date.now() - recStartRef.current) / 1000));
         const fd = new FormData();
-        fd.append(
-          'file',
-          blob,
-          `${mode === 'video_note' ? 'circle' : 'voice'}_${Date.now()}.webm`
-        );
+        fd.append('file', blob, `${mode === 'video_note' ? 'circle' : 'voice'}_${Date.now()}${ext}`);
         fd.append('kind', mode);
         fd.append('duration_sec', String(dur));
         try {
@@ -617,10 +645,14 @@ export const ChatWindow: React.FC<Props> = ({
         }
       };
       recorderRef.current = rec;
-      rec.start();
+      rec.start(250);
       setRecordingMode(mode);
-    } catch {
-      onToast(mode === 'video_note' ? 'Нет доступа к камере/микрофону' : 'Нет доступа к микрофону');
+    } catch (err: any) {
+      onToast(
+        mode === 'video_note'
+          ? 'Нет доступа к камере/микрофону (проверьте HTTPS и разрешения)'
+          : 'Нет доступа к микрофону (проверьте разрешения браузера)'
+      );
     }
   };
 
@@ -675,7 +707,7 @@ export const ChatWindow: React.FC<Props> = ({
       onClick={() => activeActionMsgId !== null && setActiveActionMsgId(null)}
     >
       {/* Telegram Top Header */}
-      <header className="h-[56px] px-3 sm:px-4 bg-tg-sidebar/95 backdrop-blur-md border-b border-tg-border flex items-center justify-between gap-2 shrink-0 z-10">
+      <header className="h-[56px] px-3 sm:px-4 bg-tg-sidebar md:bg-tg-sidebar/95 md:backdrop-blur-md border-b border-tg-border flex items-center justify-between gap-2 shrink-0 z-10">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -857,7 +889,7 @@ export const ChatWindow: React.FC<Props> = ({
 
       {/* Pinned Message Bar */}
       {chat.pinned_message && !searchOpen && (
-        <div className="px-4 py-1.5 bg-tg-sidebar/90 backdrop-blur-md border-b border-tg-border flex items-center justify-between gap-2 shrink-0 z-10">
+        <div className="px-4 py-1.5 bg-tg-sidebar border-b border-tg-border flex items-center justify-between gap-2 shrink-0 z-10">
           <button
             type="button"
             onClick={() => jumpToMessage(chat.pinned_message!.id)}

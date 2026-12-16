@@ -176,7 +176,7 @@ export const ProfileView: React.FC<Props> = ({
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-tg-feedBg">
       {/* Top Bar */}
-      <header className="sticky top-0 z-10 h-12 px-4 bg-tg-feedBg/95 backdrop-blur-md border-b border-tg-border">
+      <header className="sticky top-0 z-10 h-12 px-4 bg-tg-feedBg md:bg-tg-feedBg/95 md:backdrop-blur-md border-b border-tg-border">
         <div className="max-w-[780px] mx-auto h-full flex items-center justify-between relative">
           <div className="flex items-center gap-2 min-w-0">
             {!profile.is_me && (

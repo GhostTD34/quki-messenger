@@ -414,7 +414,7 @@ export const ClipsView: React.FC<Props> = ({
                       aria-label="Нравится"
                       className="flex flex-col items-center gap-1"
                     >
-                      <div className="w-10 h-10 rounded-full bg-black/35 hover:bg-black/55 backdrop-blur-sm flex items-center justify-center transition-transform active:scale-90">
+                      <div className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/65 flex items-center justify-center transition-transform active:scale-90">
                         <Heart
                           className={`w-6 h-6 ${
                             clip.liked ? 'text-rose-500 fill-rose-500' : 'text-white'
@@ -431,7 +431,7 @@ export const ClipsView: React.FC<Props> = ({
                       aria-label="Комментарии"
                       className="flex flex-col items-center gap-1"
                     >
-                      <div className="w-10 h-10 rounded-full bg-black/35 hover:bg-black/55 backdrop-blur-sm flex items-center justify-center">
+                      <div className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/65 flex items-center justify-center">
                         <MessageCircle className="w-6 h-6 text-white" strokeWidth={1.8} />
                       </div>
                       <span className="text-[11.5px] font-medium drop-shadow">
@@ -446,7 +446,7 @@ export const ClipsView: React.FC<Props> = ({
                       title="Отправить в чат"
                       className="flex flex-col items-center gap-1"
                     >
-                      <div className="w-10 h-10 rounded-full bg-black/35 hover:bg-black/55 backdrop-blur-sm flex items-center justify-center">
+                      <div className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/65 flex items-center justify-center">
                         <Send className="w-5 h-5 text-white" strokeWidth={1.8} />
                       </div>
                       <span className="text-[11px] font-medium drop-shadow">В чат</span>
@@ -457,7 +457,7 @@ export const ClipsView: React.FC<Props> = ({
                       onClick={() => toggleBookmark(clip)}
                       aria-label="Сохранить"
                       title="Сохранить"
-                      className="w-10 h-10 rounded-full bg-black/35 hover:bg-black/55 backdrop-blur-sm flex items-center justify-center"
+                      className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/65 flex items-center justify-center"
                     >
                       <Bookmark
                         className={`w-5 h-5 ${clip.bookmarked ? 'fill-white text-white' : 'text-white'}`}

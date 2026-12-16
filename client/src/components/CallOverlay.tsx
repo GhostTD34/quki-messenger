@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff } from 'lucide-react';
+import { Mic, MicOff, Phone, PhoneOff, Video, VideoOff, Volume2 } from 'lucide-react';
 import { socket } from '../lib/api';
 import type { User } from '../types';
 
@@ -17,7 +17,28 @@ interface Props {
 }
 
 const ICE_CONFIG: RTCConfiguration = {
-  iceServers: [{ urls: 'stun:stun.l.google.com:19302' }],
+  iceServers: [
+    { urls: 'stun:stun.l.google.com:19302' },
+    { urls: 'stun:stun1.l.google.com:19302' },
+    { urls: 'stun:stun.cloudflare.com:3478' },
+    // Public OpenRelay TURN servers for mobile 4G/5G NAT traversal
+    {
+      urls: 'turn:openrelay.metered.ca:80',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+    {
+      urls: 'turn:openrelay.metered.ca:443?transport=tcp',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
+  ],
+  iceCandidatePoolSize: 4,
 };
 
 export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
@@ -27,11 +48,14 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
   const [micMuted, setMicMuted] = useState(false);
   const [camOff, setCamOff] = useState(!session.video);
   const [elapsed, setElapsed] = useState(0);
+  const [audioBlocked, setAudioBlocked] = useState(false);
 
   const pcRef = useRef<RTCPeerConnection | null>(null);
   const localStreamRef = useRef<MediaStream | null>(null);
+  const remoteStreamRef = useRef<MediaStream>(new MediaStream());
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
+  const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([]);
 
   const cleanup = () => {
@@ -55,30 +79,69 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
     onClose();
   };
 
+  const playRemoteAudio = () => {
+    const a = remoteAudioRef.current;
+    if (a) {
+      a.muted = false;
+      a.volume = 1.0;
+      a.play()
+        .then(() => setAudioBlocked(false))
+        .catch(() => setAudioBlocked(true));
+    }
+    const v = remoteVideoRef.current;
+    if (v && session.video) {
+      v.play().catch(() => {});
+    }
+  };
+
   const setupPeer = async (wantVideo: boolean): Promise<RTCPeerConnection> => {
     const pc = new RTCPeerConnection(ICE_CONFIG);
     pcRef.current = pc;
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: true,
-        video: wantVideo ? { width: 640, height: 480 } : false,
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+        video: wantVideo ? { width: { ideal: 640 }, height: { ideal: 480 }, facingMode: 'user' } : false,
       });
       localStreamRef.current = stream;
       stream.getTracks().forEach((track) => pc.addTrack(track, stream));
-      if (localVideoRef.current) {
+      if (localVideoRef.current && wantVideo) {
         localVideoRef.current.srcObject = stream;
         localVideoRef.current.play().catch(() => {});
       }
     } catch {
-      onToast('Камера/микрофон недоступны — звонок в режиме прослушивания');
+      // Fallback: if video failed, try audio-only
+      if (wantVideo) {
+        try {
+          const audioOnly = await navigator.mediaDevices.getUserMedia({ audio: true });
+          localStreamRef.current = audioOnly;
+          audioOnly.getTracks().forEach((t) => pc.addTrack(t, audioOnly));
+          setCamOff(true);
+          onToast('Камера недоступна — подключён только звук');
+        } catch {
+          onToast('Нет доступа к микрофону — проверьте разрешения браузера');
+        }
+      } else {
+        onToast('Нет доступа к микрофону — проверьте разрешения браузера');
+      }
     }
 
     pc.ontrack = (ev) => {
-      if (remoteVideoRef.current && ev.streams[0]) {
-        remoteVideoRef.current.srcObject = ev.streams[0];
-        remoteVideoRef.current.play().catch(() => {});
+      const targetStream = ev.streams && ev.streams[0] ? ev.streams[0] : remoteStreamRef.current;
+      if (!ev.streams || !ev.streams[0]) {
+        remoteStreamRef.current.addTrack(ev.track);
       }
+      if (remoteAudioRef.current) {
+        remoteAudioRef.current.srcObject = targetStream;
+      }
+      if (remoteVideoRef.current && session.video) {
+        remoteVideoRef.current.srcObject = targetStream;
+      }
+      playRemoteAudio();
     };
 
     pc.onicecandidate = (ev) => {
@@ -91,9 +154,21 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
       }
     };
 
+    pc.oniceconnectionstatechange = () => {
+      if (pc.iceConnectionState === 'connected' || pc.iceConnectionState === 'completed') {
+        setStatus('connected');
+        playRemoteAudio();
+      } else if (pc.iceConnectionState === 'failed') {
+        onToast('Не удалось установить аудио-канал (ограничение сети)');
+        endCall(false);
+      }
+    };
+
     pc.onconnectionstatechange = () => {
-      if (pc.connectionState === 'connected') setStatus('connected');
-      else if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
+      if (pc.connectionState === 'connected') {
+        setStatus('connected');
+        playRemoteAudio();
+      } else if (['disconnected', 'failed', 'closed'].includes(pc.connectionState)) {
         endCall(false);
       }
     };
@@ -139,6 +214,7 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
         }
         pendingIceRef.current = [];
         setStatus('connected');
+        playRemoteAudio();
       } else if (ev.type === 'call:ice' && ev.candidate) {
         if (pc && pc.remoteDescription) {
           await pc.addIceCandidate(new RTCIceCandidate(ev.candidate)).catch(() => {});
@@ -155,7 +231,6 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
     });
   }, [session.peer.id]);
 
-  // Call duration timer
   useEffect(() => {
     if (status !== 'connected') return;
     const id = window.setInterval(() => setElapsed((e) => e + 1), 1000);
@@ -164,6 +239,11 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
 
   const acceptCall = async () => {
     if (!session.offer) return;
+    // Unlock mobile Safari/Chrome audio element inside user tap gesture!
+    if (remoteAudioRef.current) {
+      remoteAudioRef.current.muted = false;
+      remoteAudioRef.current.play().catch(() => {});
+    }
     setStatus('connecting');
     const pc = await setupPeer(session.video);
     await pc.setRemoteDescription(new RTCSessionDescription(session.offer));
@@ -179,6 +259,7 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
       answer,
     });
     setStatus('connected');
+    playRemoteAudio();
   };
 
   const rejectCall = () => {
@@ -210,12 +291,16 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
       role="dialog"
       aria-modal="true"
       aria-label="Звонок Quki"
-      className="fixed inset-0 z-[70] bg-[#0B0B0D]/95 backdrop-blur-xl flex flex-col items-center justify-between p-6 text-white"
+      className="fixed inset-0 z-[70] bg-[#0B0B0D] flex flex-col items-center justify-between p-6 text-white"
     >
-      {/* Remote Video Layer */}
+      {/* Dedicated always-mounted Remote Audio element for reliable mobile audio! */}
+      <audio ref={remoteAudioRef} autoPlay playsInline />
+
+      {/* Remote Video Layer (muted so audio plays cleanly through remoteAudioRef without echo) */}
       <video
         ref={remoteVideoRef}
         autoPlay
+        muted
         playsInline
         className={`absolute inset-0 w-full h-full object-cover ${
           session.video && status === 'connected' ? 'opacity-100' : 'opacity-0 pointer-events-none'
@@ -249,13 +334,23 @@ export const CallOverlay: React.FC<Props> = ({ session, onClose, onToast }) => {
               ? 'Входящий видеозвонок...'
               : 'Входящий аудиозвонок...'
             : status === 'connecting'
-            ? 'Вызов...'
+            ? 'Соединение...'
             : fmtTime}
         </p>
+
+        {audioBlocked && status === 'connected' && (
+          <button
+            type="button"
+            onClick={playRemoteAudio}
+            className="mt-4 h-9 px-4 rounded-full bg-tg-accent text-white text-[13px] font-medium inline-flex items-center gap-1.5"
+          >
+            <Volume2 className="w-4 h-4" /> Включить звук
+          </button>
+        )}
       </div>
 
       {/* Controls */}
-      <div className="relative z-10 flex items-center gap-4 mb-6">
+      <div className="relative z-10 flex items-center gap-4 mb-6 pb-[env(safe-area-inset-bottom)]">
         {session.direction === 'incoming' && status === 'ringing' ? (
           <>
             <button

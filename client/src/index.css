@@ -79,14 +79,18 @@ body,
   scrollbar-width: none;
 }
 
-/* Subtle Telegram wallpaper texture */
+/* Subtle Telegram wallpaper texture (desktop only for silky 60fps mobile scroll) */
 .tg-wallpaper {
   background-color: rgb(var(--tg-bg));
-  background-image: radial-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px);
-  background-size: 22px 22px;
 }
-html:not(.dark) .tg-wallpaper {
-  background-image: radial-gradient(rgba(0, 0, 0, 0.05) 1px, transparent 1px);
+@media (min-width: 768px) {
+  .tg-wallpaper {
+    background-image: radial-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+    background-size: 22px 22px;
+  }
+  html:not(.dark) .tg-wallpaper {
+    background-image: radial-gradient(rgba(0, 0, 0, 0.05) 1px, transparent 1px);
+  }
 }
 
 /* Calm solid Telegram outgoing bubble themes */
@@ -147,6 +151,8 @@ html:not(.dark) .chat-theme-sunset {
   50% { transform: scale(1.07) translate3d(-1%, -1.5%, 0); }
   100% { transform: scale(1) translate3d(0, 0, 0); }
 }
-.animate-ken-burns {
-  animation: kenBurns 14s ease-in-out infinite;
+@media (min-width: 768px) {
+  .animate-ken-burns {
+    animation: kenBurns 14s ease-in-out infinite;
+  }
 }

@@ -42,8 +42,8 @@ SECRET_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
 ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
-ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov"}
-ALLOWED_AUDIO_EXTS = {".webm", ".ogg", ".mp3", ".wav", ".m4a"}
+ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v"}
+ALLOWED_AUDIO_EXTS = {".webm", ".ogg", ".mp3", ".wav", ".m4a", ".mp4", ".aac"}
 ALLOWED_ALL_EXTS = ALLOWED_IMAGE_EXTS | ALLOWED_VIDEO_EXTS | ALLOWED_AUDIO_EXTS
 
 _cors_origins = [
@@ -214,12 +214,29 @@ async def _save_upload(upload: UploadFile, subdir: str, private_secret: bool = F
     if head.startswith(b"<svg") or head.startswith(b"<!doctype html") or head.startswith(b"<html") or head.startswith(b"<script"):
         raise HTTPException(status_code=400, detail="Недопустимое содержимое файла")
 
-    if ctype.startswith("audio/") or (ext in ALLOWED_AUDIO_EXTS and ext != ".webm"):
+    if ctype.startswith("audio/") or (ext in ALLOWED_AUDIO_EXTS and ext not in {".webm", ".mp4"}):
         mtype = "audio"
     elif ctype.startswith("video/") or ext in ALLOWED_VIDEO_EXTS:
         mtype = "video"
     else:
         mtype = "image"
+
+    # Auto-optimize large uploaded photos (not GIFs) so mobile phones stay fast
+    if mtype == "image" and ext in {".jpg", ".jpeg", ".png", ".webp"} and len(content) > 250_000:
+        try:
+            import io
+            from PIL import Image, ImageOps
+            im = Image.open(io.BytesIO(content))
+            im = ImageOps.exif_transpose(im)
+            max_side = 512 if subdir == "avatars" else 1280
+            if max(im.size) > max_side:
+                im.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+            buf = io.BytesIO()
+            im.convert("RGB").save(buf, format="JPEG", quality=82, optimize=True)
+            content = buf.getvalue()
+            ext = ".jpg"
+        except Exception:
+            pass
 
     safe_name = f"{int(time.time())}_{secrets.token_hex(6)}{ext}"
     if private_secret:

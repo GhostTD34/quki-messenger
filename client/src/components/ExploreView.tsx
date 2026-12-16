@@ -68,7 +68,7 @@ export const ExploreView: React.FC<Props> = ({
 
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-tg-feedBg">
-      <header className="sticky top-0 z-10 h-[54px] px-4 bg-tg-feedBg/95 backdrop-blur-md border-b border-tg-border">
+      <header className="sticky top-0 z-10 h-[54px] px-4 bg-tg-feedBg md:bg-tg-feedBg/95 md:backdrop-blur-md border-b border-tg-border">
         <div className="max-w-[900px] mx-auto h-full flex items-center gap-3">
           <button
             type="button"

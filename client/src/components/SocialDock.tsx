@@ -31,9 +31,9 @@ export const SocialDock: React.FC<Props> = ({
       aria-label="Навигация соцсети"
       className={`shrink-0 z-30 border-t transition-colors pb-[env(safe-area-inset-bottom)] ${
         isClips
-          ? 'bg-[#0A0A0A]/95 border-white/10 text-white'
-          : 'bg-tg-feedBg/95 border-tg-border text-tg-text'
-      } backdrop-blur-md`}
+          ? 'bg-[#0A0A0A] border-white/10 text-white'
+          : 'bg-tg-feedBg border-tg-border text-tg-text'
+      }`}
     >
       <div className="max-w-[500px] mx-auto h-[58px] grid grid-cols-5 items-center px-2">
         {/* 1. Quki button -> back to Telegram Chats */}
