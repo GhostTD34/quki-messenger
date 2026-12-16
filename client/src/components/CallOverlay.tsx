@@ -55,8 +55,6 @@ const ICE_CONFIG: RTCConfiguration = {
 // HD Voice Super-Wideband sample rate (24 kHz captures crisp harmonics up to 12 kHz)
 const TARGET_SR = 24000;
 const CHUNK_OUT_SAMPLES = 960; // 40ms ultra-low latency frames
-const IS_IOS =
-  typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
 // Dedicated high-priority AudioWorklet processor (resists background tab throttling!)
 const WORKLET_CODE = `
@@ -98,6 +96,45 @@ function detectWebpCanvasSupport(): boolean {
 }
 
 const SUPPORTS_WEBP_CANVAS = typeof document !== 'undefined' && detectWebpCanvasSupport();
+
+/**
+ * Generates a 10-second 8kHz 16-bit mono WAV with inaudible (-84 dB) ±2 LSB dither.
+ * Android Chrome requires a real looping <audio src="blob:..."> >= 5s with non-zero samples
+ * to promote the tab to a Foreground Media Service and NOT pause calls when minimized!
+ */
+let cachedKeepAliveWavUrl: string | null = null;
+function getKeepAliveWavUrl(): string {
+  if (cachedKeepAliveWavUrl) return cachedKeepAliveWavUrl;
+  const sampleRate = 8000;
+  const durationSec = 10;
+  const numSamples = sampleRate * durationSec;
+  const dataSize = numSamples * 2;
+  const buf = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buf);
+  const writeStr = (off: number, s: string) => {
+    for (let i = 0; i < s.length; i++) view.setUint8(off + i, s.charCodeAt(i));
+  };
+  writeStr(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeStr(8, 'WAVE');
+  writeStr(12, 'fmt ');
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * 2, true);
+  view.setUint16(32, 2, true);
+  view.setUint16(34, 16, true);
+  writeStr(36, 'data');
+  view.setUint32(40, dataSize, true);
+  for (let i = 0; i < numSamples; i++) {
+    // Alternating ±2 LSB (-84 dB): completely inaudible, defeats Chrome's IsSilent() bypass
+    view.setInt16(44 + i * 2, (i & 1) === 0 ? 2 : -2, true);
+  }
+  const blob = new Blob([buf], { type: 'audio/wav' });
+  cachedKeepAliveWavUrl = URL.createObjectURL(blob);
+  return cachedKeepAliveWavUrl;
+}
 
 function int16ToBase64(out: Int16Array): string {
   const bytes = new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
@@ -221,7 +258,7 @@ export const CallOverlay: React.FC<Props> = ({
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
-  const relayAudioRef = useRef<HTMLAudioElement>(null);
+  const bgKeepAliveRef = useRef<HTMLAudioElement>(null);
   const relayImgRef = useRef<HTMLImageElement>(null);
   const relayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([...initialIce]);
@@ -229,11 +266,10 @@ export const CallOverlay: React.FC<Props> = ({
   // Background-resilient HD Audio engine refs
   const audioCtxRef = useRef<AudioContext | null>(null);
   const compressorRef = useRef<DynamicsCompressorNode | null>(null);
-  const mediaDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
-  const keepAliveOscRef = useRef<OscillatorNode | null>(null);
   const workletNodeRef = useRef<AudioWorkletNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
+  const keepAliveUrlRef = useRef<string>(getKeepAliveWavUrl());
   const relayActiveRef = useRef(false);
   const videoRelayTimerRef = useRef<number | null>(null);
   const remoteRelayWatchdogRef = useRef<number | null>(null);
@@ -295,13 +331,13 @@ export const CallOverlay: React.FC<Props> = ({
         artwork: [{ src: avatarAbs, sizes: '256x256', type: 'image/jpeg' }],
       });
       ms.playbackState = 'playing';
-      const noop = () => {
-        // Keep playing in background if user taps OS notification play
+      const keepPlaying = () => {
         unlockAudio();
       };
       try {
-        ms.setActionHandler('play', noop);
-        ms.setActionHandler('pause', () => toggleMic());
+        ms.setActionHandler('play', keepPlaying);
+        // Do NOT mute or drop call if OS fires a transient pause event on app switch!
+        ms.setActionHandler('pause', keepPlaying);
         ms.setActionHandler('stop', () => endCall(true));
         (ms as any).setActionHandler?.('hangup', () => endCall(true));
         (ms as any).setActionHandler?.('togglemicrophone', () => toggleMic());
@@ -322,8 +358,28 @@ export const CallOverlay: React.FC<Props> = ({
     } catch {}
   };
 
+  const startBgKeepAlive = () => {
+    // Tell iOS 17+ WebKit AVAudioSession this is a two-way voice call (enables background audio + AirPods)
+    try {
+      const as = (navigator as any).audioSession;
+      if (as && as.type !== 'play-and-record') {
+        as.type = 'play-and-record';
+      }
+    } catch {}
+    const el = bgKeepAliveRef.current;
+    if (!el) return;
+    if (!el.src) el.src = keepAliveUrlRef.current;
+    el.loop = true;
+    el.muted = false;
+    el.volume = 1.0;
+    if (el.paused) {
+      el.play().catch(() => {});
+    }
+  };
+
   const ensureAudioCtx = (): AudioContext | null => {
     try {
+      startBgKeepAlive();
       if (!audioCtxRef.current) {
         const AC = window.AudioContext || (window as any).webkitAudioContext;
         if (!AC) return null;
@@ -337,36 +393,8 @@ export const CallOverlay: React.FC<Props> = ({
         comp.ratio.value = 3.5;
         comp.attack.value = 0.005;
         comp.release.value = 0.12;
+        comp.connect(ctx.destination);
         compressorRef.current = comp;
-
-        // Route into a real <audio> element via MediaStreamDestination so Android/Chrome keeps tab alive in background!
-        const dest = ctx.createMediaStreamDestination();
-        mediaDestRef.current = dest;
-
-        // Ultra-quiet (-100 dB) keep-alive carrier so the OS audio session stays permanently active
-        const osc = ctx.createOscillator();
-        const tinyGain = ctx.createGain();
-        osc.frequency.value = 180;
-        tinyGain.gain.value = 0.00001;
-        osc.connect(tinyGain);
-        tinyGain.connect(dest);
-        osc.start();
-        keepAliveOscRef.current = osc;
-
-        if (IS_IOS) {
-          // On iOS Safari, play voice directly to ctx.destination while mediaDest keeps audio session alive
-          comp.connect(ctx.destination);
-        } else {
-          // On Android & Desktop Chrome, route voice through <audio> element (triggers Foreground Service!)
-          comp.connect(dest);
-        }
-
-        if (relayAudioRef.current) {
-          relayAudioRef.current.srcObject = dest.stream;
-          relayAudioRef.current.muted = false;
-          relayAudioRef.current.volume = 1.0;
-          relayAudioRef.current.play().catch(() => {});
-        }
       }
       if (audioCtxRef.current.state === 'suspended') {
         audioCtxRef.current.resume().catch(() => {});
@@ -633,13 +661,16 @@ export const CallOverlay: React.FC<Props> = ({
       remoteRelayWatchdogRef.current = null;
     }
     stopRelay();
-    if (keepAliveOscRef.current) {
+    if (bgKeepAliveRef.current) {
       try {
-        keepAliveOscRef.current.stop();
-        keepAliveOscRef.current.disconnect();
+        bgKeepAliveRef.current.pause();
+        bgKeepAliveRef.current.removeAttribute('src');
       } catch {}
-      keepAliveOscRef.current = null;
     }
+    try {
+      const as = (navigator as any).audioSession;
+      if (as) as.type = 'auto';
+    } catch {}
     if (audioCtxRef.current) {
       try {
         audioCtxRef.current.close();
@@ -667,23 +698,19 @@ export const CallOverlay: React.FC<Props> = ({
   };
 
   const unlockAudio = () => {
+    startBgKeepAlive();
     const ctx = ensureAudioCtx();
     if (ctx && ctx.state === 'suspended') {
       ctx.resume().then(() => setAudioBlocked(false)).catch(() => {});
     }
-    for (const a of [remoteAudioRef.current, relayAudioRef.current]) {
-      if (!a) continue;
+    const a = remoteAudioRef.current;
+    if (a) {
       a.muted = false;
       a.volume = 1.0;
       a.play()
         .then(() => setAudioBlocked(false))
         .catch(() => {
-          if (
-            (a === remoteAudioRef.current && p2pConnectedRef.current) ||
-            (a === relayAudioRef.current && relayActiveRef.current)
-          ) {
-            setAudioBlocked(true);
-          }
+          if (p2pConnectedRef.current) setAudioBlocked(true);
         });
     }
     const v = remoteVideoRef.current;
@@ -845,9 +872,14 @@ export const CallOverlay: React.FC<Props> = ({
           startRelay();
         }
       } else {
-        // Keep AudioContext & media session running in background
+        // Right before Chrome moves to background: ensure Foreground WAV + AudioContext stay actively playing!
+        startBgKeepAlive();
+        setupMediaSession();
         if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
           audioCtxRef.current.resume().catch(() => {});
+        }
+        if (remoteAudioRef.current && remoteAudioRef.current.srcObject && remoteAudioRef.current.paused) {
+          remoteAudioRef.current.play().catch(() => {});
         }
       }
     };
@@ -1175,9 +1207,23 @@ export const CallOverlay: React.FC<Props> = ({
       aria-label="Звонок Quki"
       className="fixed inset-0 z-[70] bg-[#0B0B0D] flex flex-col items-center justify-between p-5 sm:p-6 text-white overflow-hidden select-none"
     >
-      {/* Dedicated audio elements for WebRTC P2P & Background MediaSession Relay */}
+      {/* Dedicated audio elements for WebRTC P2P & Android Foreground Media Service keep-alive */}
       <audio ref={remoteAudioRef} autoPlay playsInline />
-      <audio ref={relayAudioRef} autoPlay playsInline />
+      <audio
+        ref={bgKeepAliveRef}
+        src={keepAliveUrlRef.current}
+        loop
+        playsInline
+        onPause={() => {
+          if (mountedRef.current) {
+            window.setTimeout(() => {
+              if (mountedRef.current && bgKeepAliveRef.current?.paused) {
+                bgKeepAliveRef.current.play().catch(() => {});
+              }
+            }, 60);
+          }
+        }}
+      />
 
       {/* Remote WebRTC P2P HD Video */}
       <video
