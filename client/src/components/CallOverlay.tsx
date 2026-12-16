@@ -4,6 +4,7 @@ import {
   MicOff,
   Phone,
   PhoneOff,
+  PictureInPicture2,
   SwitchCamera,
   Video,
   VideoOff,
@@ -51,31 +52,77 @@ const ICE_CONFIG: RTCConfiguration = {
   iceCandidatePoolSize: 6,
 };
 
-const TARGET_SR = 16000;
-const VIDEO_RELAY_INTERVAL_MS = 125; // ~8 fps adaptive relay when 4G/5G NAT blocks P2P
-const VIDEO_RELAY_MAX_DIM = 320;
+// HD Voice Super-Wideband sample rate (24 kHz captures crisp harmonics up to 12 kHz)
+const TARGET_SR = 24000;
+const CHUNK_OUT_SAMPLES = 960; // 40ms ultra-low latency frames
+const IS_IOS =
+  typeof navigator !== 'undefined' && /iPhone|iPad|iPod/i.test(navigator.userAgent);
 
-function downsampleToInt16Base64(input: Float32Array, inputSr: number): string {
+// Dedicated high-priority AudioWorklet processor (resists background tab throttling!)
+const WORKLET_CODE = `
+class QukiPcmCapture extends AudioWorkletProcessor {
+  constructor() {
+    super();
+    this._buf = new Float32Array(2048);
+    this._offset = 0;
+  }
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (!ch) return true;
+    let i = 0;
+    while (i < ch.length) {
+      const take = Math.min(ch.length - i, this._buf.length - this._offset);
+      this._buf.set(ch.subarray(i, i + take), this._offset);
+      this._offset += take;
+      i += take;
+      if (this._offset >= this._buf.length) {
+        this.port.postMessage(this._buf.slice(0));
+        this._offset = 0;
+      }
+    }
+    return true;
+  }
+}
+registerProcessor('quki-pcm-capture', QukiPcmCapture);
+`;
+
+function detectWebpCanvasSupport(): boolean {
+  try {
+    const c = document.createElement('canvas');
+    c.width = 2;
+    c.height = 2;
+    return c.toDataURL('image/webp', 0.6).startsWith('data:image/webp');
+  } catch {
+    return false;
+  }
+}
+
+const SUPPORTS_WEBP_CANVAS = typeof document !== 'undefined' && detectWebpCanvasSupport();
+
+function int16ToBase64(out: Int16Array): string {
+  const bytes = new Uint8Array(out.buffer, out.byteOffset, out.byteLength);
+  let bin = '';
+  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
+  return btoa(bin);
+}
+
+function downsampleToInt16(input: Float32Array, inputSr: number, fadeOut = false): Int16Array {
   const ratio = inputSr / TARGET_SR;
   const outLen = Math.max(1, Math.floor(input.length / ratio));
   const out = new Int16Array(outLen);
   for (let i = 0; i < outLen; i++) {
     const start = Math.floor(i * ratio);
-    const end = Math.min(input.length, Math.floor((i + 1) * ratio));
+    const end = Math.min(input.length, Math.max(start + 1, Math.floor((i + 1) * ratio)));
     let sum = 0;
-    let count = 0;
-    for (let j = start; j < end; j++) {
-      sum += input[j];
-      count++;
+    for (let j = start; j < end; j++) sum += input[j];
+    let sample = sum / (end - start);
+    if (fadeOut) {
+      sample *= Math.max(0, 1 - i / outLen);
     }
-    const sample = count > 0 ? sum / count : input[start] || 0;
     const clamped = Math.max(-1, Math.min(1, sample));
     out[i] = clamped < 0 ? clamped * 0x8000 : clamped * 0x7fff;
   }
-  const bytes = new Uint8Array(out.buffer);
-  let bin = '';
-  for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-  return btoa(bin);
+  return out;
 }
 
 function base64Int16ToFloat32(b64: string): Float32Array {
@@ -86,6 +133,44 @@ function base64Int16ToFloat32(b64: string): Float32Array {
   const out = new Float32Array(int16.length);
   for (let i = 0; i < int16.length; i++) out[i] = int16[i] / 0x8000;
   return out;
+}
+
+/** Tune Opus SDP parameters for crisp 48 kHz / 64 kbps HD voice with packet-loss FEC */
+function tuneSdpForHd(sdp?: string): string | undefined {
+  if (!sdp) return sdp;
+  const match = sdp.match(/a=rtpmap:(\d+)\s+opus\/48000\/2/i);
+  if (!match) return sdp;
+  const pt = match[1];
+  const hdParams = 'minptime=10;useinbandfec=1;usedtx=1;maxaveragebitrate=64000;sprop-maxcapturerate=48000';
+  const fmtpRe = new RegExp(`(a=fmtp:${pt}\\s+)([^\\r\\n]+)`, 'i');
+  if (fmtpRe.test(sdp)) {
+    return sdp.replace(fmtpRe, `$1$2;${hdParams}`);
+  }
+  return sdp.replace(
+    new RegExp(`(a=rtpmap:${pt}\\s+opus\\/48000\\/2\\r?\\n)`, 'i'),
+    `$1a=fmtp:${pt} ${hdParams}\r\n`
+  );
+}
+
+/** Raise WebRTC sender bitrates to true 720p30 HD video (1.8 Mbps) & 64 kbps HD audio */
+async function applyHdSenderParams(pc: RTCPeerConnection) {
+  for (const sender of pc.getSenders()) {
+    if (!sender.track) continue;
+    try {
+      const params = sender.getParameters();
+      if (!params.encodings || params.encodings.length === 0) {
+        params.encodings = [{}];
+      }
+      if (sender.track.kind === 'video') {
+        params.encodings[0].maxBitrate = 1_800_000;
+        params.encodings[0].maxFramerate = 30;
+        (params as any).degradationPreference = 'maintain-framerate';
+      } else if (sender.track.kind === 'audio') {
+        params.encodings[0].maxBitrate = 64_000;
+      }
+      await sender.setParameters(params);
+    } catch {}
+  }
 }
 
 /** Wait briefly (up to 1.2s) for ICE candidates to embed right into the SDP offer/answer */
@@ -123,6 +208,7 @@ export const CallOverlay: React.FC<Props> = ({
   const [switchingCam, setSwitchingCam] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [audioBlocked, setAudioBlocked] = useState(false);
+  const [inPip, setInPip] = useState(false);
 
   // Remote video visibility states
   const [remoteP2pVideoLive, setRemoteP2pVideoLive] = useState(false);
@@ -135,12 +221,17 @@ export const CallOverlay: React.FC<Props> = ({
   const localVideoRef = useRef<HTMLVideoElement>(null);
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
+  const relayAudioRef = useRef<HTMLAudioElement>(null);
   const relayImgRef = useRef<HTMLImageElement>(null);
   const relayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([...initialIce]);
 
-  // WebSocket Relay Audio & Video refs (guaranteed fallback across strict 4G/5G NAT!)
+  // Background-resilient HD Audio engine refs
   const audioCtxRef = useRef<AudioContext | null>(null);
+  const compressorRef = useRef<DynamicsCompressorNode | null>(null);
+  const mediaDestRef = useRef<MediaStreamAudioDestinationNode | null>(null);
+  const keepAliveOscRef = useRef<OscillatorNode | null>(null);
+  const workletNodeRef = useRef<AudioWorkletNode | null>(null);
   const processorRef = useRef<ScriptProcessorNode | null>(null);
   const sourceNodeRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const relayActiveRef = useRef(false);
@@ -152,17 +243,130 @@ export const CallOverlay: React.FC<Props> = ({
   const facingModeRef = useRef<'user' | 'environment'>('user');
   const nextPlayTimeRef = useRef(0);
   const fallbackTimerRef = useRef<number | null>(null);
+  const hangoverRef = useRef(0);
+  const outCarryRef = useRef<number[]>([]);
+  const wakeLockRef = useRef<any>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
 
   micMutedRef.current = micMuted;
   camOffRef.current = camOff;
   facingModeRef.current = facingMode;
+
+  const requestWakeLock = async () => {
+    try {
+      const wl = (navigator as any).wakeLock;
+      if (wl && !wakeLockRef.current && !document.hidden) {
+        wakeLockRef.current = await wl.request('screen');
+        wakeLockRef.current.addEventListener?.('release', () => {
+          wakeLockRef.current = null;
+        });
+      }
+    } catch {}
+  };
+
+  const releaseWakeLock = () => {
+    if (wakeLockRef.current) {
+      try {
+        wakeLockRef.current.release();
+      } catch {}
+      wakeLockRef.current = null;
+    }
+  };
+
+  /** Activate OS Media Session so Android Chrome runs a Foreground Service & never kills the call in background */
+  const setupMediaSession = () => {
+    try {
+      if (!('mediaSession' in navigator)) return;
+      const ms = navigator.mediaSession;
+      const avatarAbs = session.peer.avatar_url?.startsWith('http')
+        ? session.peer.avatar_url
+        : `${window.location.origin}${session.peer.avatar_url || '/assets/quki-logo.png'}`;
+      ms.metadata = new MediaMetadata({
+        title: session.peer.display_name,
+        artist: session.video ? 'Quki · HD Видеозвонок' : 'Quki · HD Звонок',
+        album: 'Quki Messenger',
+        artwork: [{ src: avatarAbs, sizes: '256x256', type: 'image/jpeg' }],
+      });
+      ms.playbackState = 'playing';
+      const noop = () => {
+        // Keep playing in background if user taps OS notification play
+        unlockAudio();
+      };
+      try {
+        ms.setActionHandler('play', noop);
+        ms.setActionHandler('pause', () => toggleMic());
+        ms.setActionHandler('stop', () => endCall(true));
+        (ms as any).setActionHandler?.('hangup', () => endCall(true));
+        (ms as any).setActionHandler?.('togglemicrophone', () => toggleMic());
+      } catch {}
+    } catch {}
+  };
+
+  const clearMediaSession = () => {
+    try {
+      if (!('mediaSession' in navigator)) return;
+      navigator.mediaSession.playbackState = 'none';
+      navigator.mediaSession.metadata = null;
+      for (const act of ['play', 'pause', 'stop', 'hangup', 'togglemicrophone']) {
+        try {
+          (navigator.mediaSession as any).setActionHandler?.(act, null);
+        } catch {}
+      }
+    } catch {}
+  };
 
   const ensureAudioCtx = (): AudioContext | null => {
     try {
       if (!audioCtxRef.current) {
         const AC = window.AudioContext || (window as any).webkitAudioContext;
         if (!AC) return null;
-        audioCtxRef.current = new AC();
+        const ctx = new AC({ latencyHint: 'interactive' });
+        audioCtxRef.current = ctx;
+
+        // Warm broadcast voice compressor (prevents clipping & boosts quiet voice clarity)
+        const comp = ctx.createDynamicsCompressor();
+        comp.threshold.value = -18;
+        comp.knee.value = 18;
+        comp.ratio.value = 3.5;
+        comp.attack.value = 0.005;
+        comp.release.value = 0.12;
+        compressorRef.current = comp;
+
+        // Route into a real <audio> element via MediaStreamDestination so Android/Chrome keeps tab alive in background!
+        const dest = ctx.createMediaStreamDestination();
+        mediaDestRef.current = dest;
+
+        // Ultra-quiet (-100 dB) keep-alive carrier so the OS audio session stays permanently active
+        const osc = ctx.createOscillator();
+        const tinyGain = ctx.createGain();
+        osc.frequency.value = 180;
+        tinyGain.gain.value = 0.00001;
+        osc.connect(tinyGain);
+        tinyGain.connect(dest);
+        osc.start();
+        keepAliveOscRef.current = osc;
+
+        if (IS_IOS) {
+          // On iOS Safari, play voice directly to ctx.destination while mediaDest keeps audio session alive
+          comp.connect(ctx.destination);
+        } else {
+          // On Android & Desktop Chrome, route voice through <audio> element (triggers Foreground Service!)
+          comp.connect(dest);
+        }
+
+        if (relayAudioRef.current) {
+          relayAudioRef.current.srcObject = dest.stream;
+          relayAudioRef.current.muted = false;
+          relayAudioRef.current.volume = 1.0;
+          relayAudioRef.current.play().catch(() => {});
+        }
       }
       if (audioCtxRef.current.state === 'suspended') {
         audioCtxRef.current.resume().catch(() => {});
@@ -188,51 +392,83 @@ export const CallOverlay: React.FC<Props> = ({
 
   const stopRelayVideo = () => {
     if (videoRelayTimerRef.current) {
-      window.clearInterval(videoRelayTimerRef.current);
+      window.clearTimeout(videoRelayTimerRef.current);
       videoRelayTimerRef.current = null;
     }
   };
 
+  /** Adaptive HD Relay Video loop (up to 480p @ 14fps WebP, pauses cleanly while hidden to protect background voice) */
   const startRelayVideoLoop = () => {
     if (videoRelayTimerRef.current) return;
     if (!relayCanvasRef.current) {
       relayCanvasRef.current = document.createElement('canvas');
     }
-    videoRelayTimerRef.current = window.setInterval(() => {
-      if (!relayActiveRef.current || p2pConnectedRef.current || camOffRef.current) return;
-      // Backpressure guard: never let video frames delay voice packets!
-      if (socket.bufferedAmount > 90000) return;
-      const vid = localVideoRef.current;
-      if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) return;
-      const canvas = relayCanvasRef.current;
-      if (!canvas) return;
 
-      const scale = Math.min(1, VIDEO_RELAY_MAX_DIM / Math.max(vid.videoWidth, vid.videoHeight));
-      const w = Math.max(2, Math.round(vid.videoWidth * scale));
-      const h = Math.max(2, Math.round(vid.videoHeight * scale));
-      if (canvas.width !== w || canvas.height !== h) {
-        canvas.width = w;
-        canvas.height = h;
+    const tick = () => {
+      videoRelayTimerRef.current = null;
+      if (!mountedRef.current || !relayActiveRef.current || p2pConnectedRef.current) return;
+
+      // In background or camera off: pause video capture while keeping background HD voice 100% alive
+      if (document.hidden || camOffRef.current) {
+        videoRelayTimerRef.current = window.setTimeout(tick, 350);
+        return;
       }
-      const ctx2d = canvas.getContext('2d');
-      if (!ctx2d) return;
-      ctx2d.drawImage(vid, 0, 0, w, h);
-      try {
-        const dataUrl = canvas.toDataURL('image/jpeg', 0.52);
-        if (dataUrl.length <= 135000) {
-          socket.send({
-            type: 'call:vframe',
-            target_user_id: session.peer.id,
-            d: dataUrl,
-          });
+
+      const buffered = socket.bufferedAmount;
+      if (buffered > 80000) {
+        // Protect HD audio latency above everything else
+        videoRelayTimerRef.current = window.setTimeout(tick, 150);
+        return;
+      }
+
+      const isFast = buffered < 28000;
+      const maxDim = isFast ? 480 : 360;
+      const quality = isFast ? 0.7 : 0.58;
+      const nextDelay = isFast ? 72 : 110; // ~14 fps on good link, ~9 fps on busy link
+
+      const vid = localVideoRef.current;
+      const canvas = relayCanvasRef.current;
+      if (vid && canvas && vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0) {
+        const scale = Math.min(1, maxDim / Math.max(vid.videoWidth, vid.videoHeight));
+        const w = Math.max(2, Math.round(vid.videoWidth * scale));
+        const h = Math.max(2, Math.round(vid.videoHeight * scale));
+        if (canvas.width !== w || canvas.height !== h) {
+          canvas.width = w;
+          canvas.height = h;
         }
-      } catch {}
-    }, VIDEO_RELAY_INTERVAL_MS);
+        const ctx2d = canvas.getContext('2d');
+        if (ctx2d) {
+          ctx2d.drawImage(vid, 0, 0, w, h);
+          try {
+            const mime = SUPPORTS_WEBP_CANVAS ? 'image/webp' : 'image/jpeg';
+            const dataUrl = canvas.toDataURL(mime, quality);
+            if (dataUrl.length <= 230000) {
+              socket.send({
+                type: 'call:vframe',
+                target_user_id: session.peer.id,
+                d: dataUrl,
+              });
+            }
+          } catch {}
+        }
+      }
+
+      videoRelayTimerRef.current = window.setTimeout(tick, nextDelay);
+    };
+
+    videoRelayTimerRef.current = window.setTimeout(tick, 80);
   };
 
   const stopRelay = () => {
     relayActiveRef.current = false;
     stopRelayVideo();
+    if (workletNodeRef.current) {
+      try {
+        workletNodeRef.current.port.onmessage = null;
+        workletNodeRef.current.disconnect();
+      } catch {}
+      workletNodeRef.current = null;
+    }
     if (processorRef.current) {
       try {
         processorRef.current.disconnect();
@@ -245,9 +481,44 @@ export const CallOverlay: React.FC<Props> = ({
       } catch {}
       sourceNodeRef.current = null;
     }
+    outCarryRef.current = [];
   };
 
-  const startRelay = () => {
+  /** Process captured float32 mic samples with 350ms hangover voice gate & 24 kHz HD encoding */
+  const handleCapturedSamples = (input: Float32Array, inputSr: number) => {
+    if (!relayActiveRef.current || p2pConnectedRef.current || micMutedRef.current) return;
+
+    let peak = 0;
+    for (let i = 0; i < input.length; i += 4) {
+      const a = Math.abs(input[i]);
+      if (a > peak) peak = a;
+    }
+    if (peak >= 0.0028) {
+      hangoverRef.current = 9; // ~360ms smooth tail so word endings never clip
+    } else if (hangoverRef.current > 0) {
+      hangoverRef.current -= 1;
+    } else {
+      outCarryRef.current = [];
+      return;
+    }
+
+    const fadeOut = hangoverRef.current === 0;
+    const pcm = downsampleToInt16(input, inputSr, fadeOut);
+    const carry = outCarryRef.current;
+    for (let i = 0; i < pcm.length; i++) carry.push(pcm[i]);
+
+    while (carry.length >= CHUNK_OUT_SAMPLES) {
+      const slice = new Int16Array(carry.splice(0, CHUNK_OUT_SAMPLES));
+      socket.send({
+        type: 'call:pcm',
+        target_user_id: session.peer.id,
+        d: int16ToBase64(slice),
+        sr: TARGET_SR,
+      });
+    }
+  };
+
+  const startRelay = async () => {
     if (relayActiveRef.current || p2pConnectedRef.current) return;
     const stream = localStreamRef.current;
     const ctx = ensureAudioCtx();
@@ -256,40 +527,52 @@ export const CallOverlay: React.FC<Props> = ({
     relayActiveRef.current = true;
     setTransport('relay');
     setStatus('connected');
+    setupMediaSession();
     startRelayVideoLoop();
 
-    if (stream && stream.getAudioTracks().length > 0) {
-      try {
-        const src = ctx.createMediaStreamSource(stream);
-        const proc = ctx.createScriptProcessor(4096, 1, 1);
-        const silentGain = ctx.createGain();
-        silentGain.gain.value = 0;
+    if (!stream || stream.getAudioTracks().length === 0) return;
 
-        proc.onaudioprocess = (ev) => {
-          if (!relayActiveRef.current || p2pConnectedRef.current || micMutedRef.current) return;
-          const input = ev.inputBuffer.getChannelData(0);
-          let peak = 0;
-          for (let i = 0; i < input.length; i += 8) {
-            const a = Math.abs(input[i]);
-            if (a > peak) peak = a;
-          }
-          if (peak < 0.004) return;
-          const b64 = downsampleToInt16Base64(input, ctx.sampleRate);
-          socket.send({
-            type: 'call:pcm',
-            target_user_id: session.peer.id,
-            d: b64,
-            sr: TARGET_SR,
+    try {
+      const src = ctx.createMediaStreamSource(stream);
+      sourceNodeRef.current = src;
+
+      // Prefer real-time AudioWorklet (stays alive & unthrottled when Chrome is minimized!)
+      if (ctx.audioWorklet) {
+        try {
+          const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+          const workletUrl = URL.createObjectURL(blob);
+          await ctx.audioWorklet.addModule(workletUrl);
+          URL.revokeObjectURL(workletUrl);
+
+          if (!relayActiveRef.current || p2pConnectedRef.current || !mountedRef.current) return;
+
+          const worklet = new AudioWorkletNode(ctx, 'quki-pcm-capture', {
+            numberOfInputs: 1,
+            numberOfOutputs: 0,
           });
-        };
+          worklet.port.onmessage = (ev) => {
+            if (ev.data instanceof Float32Array) {
+              handleCapturedSamples(ev.data, ctx.sampleRate);
+            }
+          };
+          src.connect(worklet);
+          workletNodeRef.current = worklet;
+          return;
+        } catch {}
+      }
 
-        src.connect(proc);
-        proc.connect(silentGain);
-        silentGain.connect(ctx.destination);
-        sourceNodeRef.current = src;
-        processorRef.current = proc;
-      } catch {}
-    }
+      // Fallback for older browsers without AudioWorklet
+      const proc = ctx.createScriptProcessor(2048, 1, 1);
+      const silentGain = ctx.createGain();
+      silentGain.gain.value = 0;
+      proc.onaudioprocess = (ev) => {
+        handleCapturedSamples(ev.inputBuffer.getChannelData(0), ctx.sampleRate);
+      };
+      src.connect(proc);
+      proc.connect(silentGain);
+      silentGain.connect(ctx.destination);
+      processorRef.current = proc;
+    } catch {}
   };
 
   const playIncomingPcm = (b64: string, sr: number) => {
@@ -309,10 +592,11 @@ export const CallOverlay: React.FC<Props> = ({
       buf.getChannelData(0).set(float32);
       const node = ctx.createBufferSource();
       node.buffer = buf;
-      node.connect(ctx.destination);
+      node.connect(compressorRef.current || ctx.destination);
       const now = ctx.currentTime;
-      if (nextPlayTimeRef.current < now || nextPlayTimeRef.current > now + 0.6) {
-        nextPlayTimeRef.current = now + 0.04;
+      // Smooth 50ms jitter cushion; resync cleanly if drift grows
+      if (nextPlayTimeRef.current < now - 0.015 || nextPlayTimeRef.current > now + 0.35) {
+        nextPlayTimeRef.current = now + 0.045;
       }
       node.start(nextPlayTimeRef.current);
       nextPlayTimeRef.current += buf.duration;
@@ -334,6 +618,12 @@ export const CallOverlay: React.FC<Props> = ({
   };
 
   const cleanup = () => {
+    mountedRef.current = false;
+    releaseWakeLock();
+    clearMediaSession();
+    if (document.pictureInPictureElement) {
+      document.exitPictureInPicture?.().catch(() => {});
+    }
     if (fallbackTimerRef.current) {
       window.clearTimeout(fallbackTimerRef.current);
       fallbackTimerRef.current = null;
@@ -343,6 +633,13 @@ export const CallOverlay: React.FC<Props> = ({
       remoteRelayWatchdogRef.current = null;
     }
     stopRelay();
+    if (keepAliveOscRef.current) {
+      try {
+        keepAliveOscRef.current.stop();
+        keepAliveOscRef.current.disconnect();
+      } catch {}
+      keepAliveOscRef.current = null;
+    }
     if (audioCtxRef.current) {
       try {
         audioCtxRef.current.close();
@@ -374,17 +671,28 @@ export const CallOverlay: React.FC<Props> = ({
     if (ctx && ctx.state === 'suspended') {
       ctx.resume().then(() => setAudioBlocked(false)).catch(() => {});
     }
-    const a = remoteAudioRef.current;
-    if (a) {
+    for (const a of [remoteAudioRef.current, relayAudioRef.current]) {
+      if (!a) continue;
       a.muted = false;
       a.volume = 1.0;
       a.play()
         .then(() => setAudioBlocked(false))
-        .catch(() => setAudioBlocked(true));
+        .catch(() => {
+          if (
+            (a === remoteAudioRef.current && p2pConnectedRef.current) ||
+            (a === relayAudioRef.current && relayActiveRef.current)
+          ) {
+            setAudioBlocked(true);
+          }
+        });
     }
     const v = remoteVideoRef.current;
     if (v && v.srcObject) {
       v.play().catch(() => {});
+    }
+    const lv = localVideoRef.current;
+    if (lv && lv.srcObject && !camOffRef.current) {
+      lv.play().catch(() => {});
     }
   };
 
@@ -399,9 +707,17 @@ export const CallOverlay: React.FC<Props> = ({
 
   const getVideoConstraints = (facing: 'user' | 'environment'): MediaTrackConstraints => ({
     facingMode: { ideal: facing },
-    width: { ideal: 640 },
-    height: { ideal: 480 },
-    frameRate: { ideal: 24 },
+    width: { ideal: 1280 },
+    height: { ideal: 720 },
+    frameRate: { ideal: 30 },
+  });
+
+  const getAudioConstraints = (): MediaTrackConstraints => ({
+    echoCancellation: true,
+    noiseSuppression: true,
+    autoGainControl: true,
+    sampleRate: { ideal: 48000 },
+    channelCount: { ideal: 1 },
   });
 
   const setupPeer = async (wantVideo: boolean): Promise<RTCPeerConnection> => {
@@ -410,11 +726,7 @@ export const CallOverlay: React.FC<Props> = ({
 
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: {
-          echoCancellation: true,
-          noiseSuppression: true,
-          autoGainControl: true,
-        },
+        audio: getAudioConstraints(),
         video: wantVideo ? getVideoConstraints(facingModeRef.current) : false,
       });
       localStreamRef.current = stream;
@@ -424,20 +736,18 @@ export const CallOverlay: React.FC<Props> = ({
         setCamOff(false);
         camOffRef.current = false;
       }
+      await applyHdSenderParams(pc);
     } catch {
       if (wantVideo) {
         try {
           const audioOnly = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
+            audio: getAudioConstraints(),
           });
           localStreamRef.current = audioOnly;
           audioOnly.getTracks().forEach((t) => pc.addTrack(t, audioOnly));
           setCamOff(true);
           camOffRef.current = true;
+          await applyHdSenderParams(pc);
           onToast('Камера недоступна — подключён только звук');
         } catch {
           onToast('Нет доступа к камере и микрофону — проверьте разрешения браузера');
@@ -490,6 +800,9 @@ export const CallOverlay: React.FC<Props> = ({
       stopRelay();
       setTransport('p2p');
       setStatus('connected');
+      setupMediaSession();
+      requestWakeLock();
+      applyHdSenderParams(pc).catch(() => {});
       unlockAudio();
     };
 
@@ -515,18 +828,60 @@ export const CallOverlay: React.FC<Props> = ({
     return pc;
   };
 
+  // Background / Foreground lifecycle: keep call alive when switching apps or locking screen!
+  useEffect(() => {
+    const onVisibility = () => {
+      if (!document.hidden) {
+        socket.ensureConnected();
+        unlockAudio();
+        requestWakeLock();
+        const pc = pcRef.current;
+        if (
+          pc &&
+          (pc.iceConnectionState === 'disconnected' || pc.iceConnectionState === 'failed') &&
+          !relayActiveRef.current
+        ) {
+          p2pConnectedRef.current = false;
+          startRelay();
+        }
+      } else {
+        // Keep AudioContext & media session running in background
+        if (audioCtxRef.current && audioCtxRef.current.state === 'suspended') {
+          audioCtxRef.current.resume().catch(() => {});
+        }
+      }
+    };
+
+    const onBeforeUnload = () => {
+      socket.send({ type: 'call:end', target_user_id: session.peer.id });
+    };
+
+    document.addEventListener('visibilitychange', onVisibility);
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => {
+      document.removeEventListener('visibilitychange', onVisibility);
+      window.removeEventListener('beforeunload', onBeforeUnload);
+    };
+  }, [session.peer.id]);
+
   // Start outgoing call
   useEffect(() => {
     if (session.direction !== 'outgoing') return;
     let active = true;
     ensureAudioCtx();
+    setupMediaSession();
+    requestWakeLock();
     (async () => {
       const pc = await setupPeer(session.video);
       if (!active) return;
-      const offer = await pc.createOffer({
+      const rawOffer = await pc.createOffer({
         offerToReceiveAudio: true,
         offerToReceiveVideo: true,
       });
+      const offer: RTCSessionDescriptionInit = {
+        type: rawOffer.type,
+        sdp: tuneSdpForHd(rawOffer.sdp),
+      };
       await pc.setLocalDescription(offer);
       await waitForIceGathering(pc, 1200);
       if (!active) return;
@@ -570,7 +925,11 @@ export const CallOverlay: React.FC<Props> = ({
       } else if (ev.type === 'call:reoffer' && pc && ev.offer) {
         try {
           await pc.setRemoteDescription(new RTCSessionDescription(ev.offer));
-          const ans = await pc.createAnswer();
+          const rawAns = await pc.createAnswer();
+          const ans: RTCSessionDescriptionInit = {
+            type: rawAns.type,
+            sdp: tuneSdpForHd(rawAns.sdp),
+          };
           await pc.setLocalDescription(ans);
           socket.send({
             type: 'call:reanswer',
@@ -600,6 +959,7 @@ export const CallOverlay: React.FC<Props> = ({
 
   useEffect(() => {
     if (status !== 'connected') return;
+    requestWakeLock();
     const id = window.setInterval(() => setElapsed((e) => e + 1), 1000);
     return () => window.clearInterval(id);
   }, [status]);
@@ -607,6 +967,8 @@ export const CallOverlay: React.FC<Props> = ({
   const acceptCall = async () => {
     if (!session.offer) return;
     unlockAudio();
+    setupMediaSession();
+    requestWakeLock();
     setStatus('connecting');
     const pc = await setupPeer(session.video);
     await pc.setRemoteDescription(new RTCSessionDescription(session.offer));
@@ -614,7 +976,11 @@ export const CallOverlay: React.FC<Props> = ({
       await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
     }
     pendingIceRef.current = [];
-    const answer = await pc.createAnswer();
+    const rawAnswer = await pc.createAnswer();
+    const answer: RTCSessionDescriptionInit = {
+      type: rawAnswer.type,
+      sdp: tuneSdpForHd(rawAnswer.sdp),
+    };
     await pc.setLocalDescription(answer);
     await waitForIceGathering(pc, 1200);
     socket.send({
@@ -637,8 +1003,9 @@ export const CallOverlay: React.FC<Props> = ({
   };
 
   const toggleMic = () => {
-    const next = !micMuted;
+    const next = !micMutedRef.current;
     setMicMuted(next);
+    micMutedRef.current = next;
     localStreamRef.current?.getAudioTracks().forEach((t) => {
       t.enabled = !next;
     });
@@ -648,7 +1015,11 @@ export const CallOverlay: React.FC<Props> = ({
     const pc = pcRef.current;
     if (!pc || !p2pConnectedRef.current) return;
     try {
-      const offer = await pc.createOffer();
+      const rawOffer = await pc.createOffer();
+      const offer: RTCSessionDescriptionInit = {
+        type: rawOffer.type,
+        sdp: tuneSdpForHd(rawOffer.sdp),
+      };
       await pc.setLocalDescription(offer);
       socket.send({
         type: 'call:reoffer',
@@ -662,7 +1033,6 @@ export const CallOverlay: React.FC<Props> = ({
     const stream = localStreamRef.current;
     const existingTracks = stream?.getVideoTracks() || [];
 
-    // Turning ON camera when we started as an audio-only call (no video track yet)
     if (camOff && existingTracks.length === 0) {
       try {
         const camStream = await navigator.mediaDevices.getUserMedia({
@@ -684,6 +1054,7 @@ export const CallOverlay: React.FC<Props> = ({
             pc.addTrack(newTrack, targetStream);
             await renegotiateP2p();
           }
+          await applyHdSenderParams(pc);
         }
 
         setCamOff(false);
@@ -725,7 +1096,6 @@ export const CallOverlay: React.FC<Props> = ({
     const stream = localStreamRef.current;
 
     try {
-      // Stop existing video tracks first (required on Android Chrome before opening the other lens)
       stream?.getVideoTracks().forEach((t) => {
         t.stop();
         stream.removeTrack(t);
@@ -750,6 +1120,7 @@ export const CallOverlay: React.FC<Props> = ({
           pc.addTrack(newTrack, targetStream);
           await renegotiateP2p();
         }
+        await applyHdSenderParams(pc);
       }
 
       setFacingMode(nextFacing);
@@ -757,7 +1128,6 @@ export const CallOverlay: React.FC<Props> = ({
       attachLocalPreview(targetStream);
     } catch {
       onToast('Не удалось переключить камеру');
-      // Attempt to restore previous camera
       try {
         const restore = await navigator.mediaDevices.getUserMedia({
           video: getVideoConstraints(facingMode),
@@ -773,12 +1143,30 @@ export const CallOverlay: React.FC<Props> = ({
     }
   };
 
+  const togglePip = async () => {
+    const v = remoteVideoRef.current;
+    if (!v) return;
+    try {
+      if (document.pictureInPictureElement) {
+        await document.exitPictureInPicture();
+        setInPip(false);
+      } else if ((v as any).requestPictureInPicture) {
+        await (v as any).requestPictureInPicture();
+        setInPip(true);
+      }
+    } catch {}
+  };
+
   const fmtTime = `${Math.floor(elapsed / 60)}:${String(elapsed % 60).padStart(2, '0')}`;
   const showRemoteP2p =
     status === 'connected' && transport === 'p2p' && remoteP2pVideoLive && !remotePeerCamOff;
   const showRemoteRelay =
     status === 'connected' && transport === 'relay' && remoteRelayVideoLive && !remotePeerCamOff;
   const showAnyRemoteVideo = showRemoteP2p || showRemoteRelay;
+  const canPip =
+    showRemoteP2p &&
+    typeof document !== 'undefined' &&
+    Boolean((document as any).pictureInPictureEnabled);
 
   return (
     <div
@@ -787,9 +1175,11 @@ export const CallOverlay: React.FC<Props> = ({
       aria-label="Звонок Quki"
       className="fixed inset-0 z-[70] bg-[#0B0B0D] flex flex-col items-center justify-between p-5 sm:p-6 text-white overflow-hidden select-none"
     >
+      {/* Dedicated audio elements for WebRTC P2P & Background MediaSession Relay */}
       <audio ref={remoteAudioRef} autoPlay playsInline />
+      <audio ref={relayAudioRef} autoPlay playsInline />
 
-      {/* Remote WebRTC P2P Video */}
+      {/* Remote WebRTC P2P HD Video */}
       <video
         ref={remoteVideoRef}
         autoPlay
@@ -810,7 +1200,7 @@ export const CallOverlay: React.FC<Props> = ({
         }`}
       />
 
-      {/* Remote WebSocket Relay Video (4G/5G NAT fallback) */}
+      {/* Remote WebSocket Adaptive HD Video (4G/5G NAT fallback) */}
       <img
         ref={relayImgRef}
         alt=""
@@ -838,7 +1228,7 @@ export const CallOverlay: React.FC<Props> = ({
         } ${status !== 'ringing' && !camOff ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       />
 
-      {/* Top Info — compact pill during active video, centered hero during audio/ringing */}
+      {/* Top Info */}
       {showAnyRemoteVideo ? (
         <div className="relative z-10 w-full flex items-center justify-between pt-[env(safe-area-inset-top)]">
           <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/45 border border-white/15">
@@ -851,21 +1241,39 @@ export const CallOverlay: React.FC<Props> = ({
               <div className="text-[14px] font-semibold truncate max-w-[160px] sm:max-w-[240px]">
                 {session.peer.display_name}
               </div>
-              <div className="text-[11.5px] text-white/75">
-                {fmtTime} · {transport === 'p2p' ? 'P2P HD' : 'Relay HD'}
+              <div className="text-[11.5px] text-white/75 flex items-center gap-1.5">
+                <span>{fmtTime}</span>
+                <span className="px-1.5 py-0.5 rounded bg-white/15 text-[10px] font-semibold tracking-wide text-white">
+                  {transport === 'p2p' ? 'P2P HD' : 'RELAY HD'}
+                </span>
               </div>
             </div>
           </div>
 
-          {audioBlocked && (
-            <button
-              type="button"
-              onClick={unlockAudio}
-              className="h-9 px-3.5 rounded-full bg-tg-accent text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
-            >
-              <Volume2 className="w-4 h-4" /> Звук
-            </button>
-          )}
+          <div className="flex items-center gap-2">
+            {canPip && (
+              <button
+                type="button"
+                onClick={togglePip}
+                aria-label="Картинка в картинке"
+                title="Картинка в картинке"
+                className={`w-9 h-9 rounded-full flex items-center justify-center border border-white/15 transition ${
+                  inPip ? 'bg-white text-black' : 'bg-black/45 text-white hover:bg-black/65'
+                }`}
+              >
+                <PictureInPicture2 className="w-4 h-4" />
+              </button>
+            )}
+            {audioBlocked && (
+              <button
+                type="button"
+                onClick={unlockAudio}
+                className="h-9 px-3.5 rounded-full bg-tg-accent text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
+              >
+                <Volume2 className="w-4 h-4" /> Звук
+              </button>
+            )}
+          </div>
         </div>
       ) : (
         <div className="relative z-10 flex flex-col items-center mt-10 text-center">
@@ -877,16 +1285,23 @@ export const CallOverlay: React.FC<Props> = ({
             }`}
           />
           <h2 className="text-[22px] font-semibold">{session.peer.display_name}</h2>
-          <p className="text-[14px] text-white/70 mt-1">
+          <p className="text-[14px] text-white/70 mt-1 flex items-center gap-2 justify-center">
             {status === 'ringing'
               ? session.video
-                ? 'Входящий видеозвонок...'
-                : 'Входящий аудиозвонок...'
+                ? 'Входящий HD видеозвонок...'
+                : 'Входящий HD аудиозвонок...'
               : status === 'connecting'
               ? session.video
-                ? 'Подключаем видео...'
+                ? 'Подключаем HD видео...'
                 : 'Соединение...'
-              : `${fmtTime} · ${transport === 'p2p' ? 'P2P HD' : 'Relay HD'}`}
+              : (
+                <>
+                  <span>{fmtTime}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold tracking-wide text-white">
+                    {transport === 'p2p' ? 'P2P HD' : 'RELAY HD'}
+                  </span>
+                </>
+              )}
           </p>
 
           {audioBlocked && status === 'connected' && (

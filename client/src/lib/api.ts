@@ -35,26 +35,90 @@ class SocketHub {
   private listeners = new Set<WsListener>();
   private timer: number | null = null;
   private pingTimer: number | null = null;
+  private pingWorker: Worker | null = null;
   private manualClose = false;
+  private lifecycleBound = false;
+
+  private startHeartbeat() {
+    this.stopHeartbeat();
+    // Web Worker timer resists Chrome background-tab timer throttling!
+    try {
+      const code = `setInterval(() => postMessage('tick'), 12000);`;
+      const blob = new Blob([code], { type: 'application/javascript' });
+      const workerUrl = URL.createObjectURL(blob);
+      const w = new Worker(workerUrl);
+      URL.revokeObjectURL(workerUrl);
+      w.onmessage = () => {
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.send({ type: 'ping' });
+        } else if (!this.manualClose && getToken()) {
+          this.ensureConnected();
+        }
+      };
+      this.pingWorker = w;
+      return;
+    } catch {}
+
+    this.pingTimer = window.setInterval(() => {
+      this.send({ type: 'ping' });
+    }, 15000);
+  }
+
+  private stopHeartbeat() {
+    if (this.pingWorker) {
+      try {
+        this.pingWorker.terminate();
+      } catch {}
+      this.pingWorker = null;
+    }
+    if (this.pingTimer) {
+      window.clearInterval(this.pingTimer);
+      this.pingTimer = null;
+    }
+  }
+
+  private bindLifecycle() {
+    if (this.lifecycleBound) return;
+    this.lifecycleBound = true;
+    window.addEventListener('online', () => this.ensureConnected());
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden) {
+        this.ensureConnected();
+        if (this.ws && this.ws.readyState === WebSocket.OPEN) {
+          this.send({ type: 'ping' });
+        }
+      }
+    });
+  }
+
+  ensureConnected() {
+    if (this.manualClose || !getToken()) return;
+    if (
+      this.ws &&
+      (this.ws.readyState === WebSocket.OPEN || this.ws.readyState === WebSocket.CONNECTING)
+    ) {
+      return;
+    }
+    this.connect();
+  }
 
   connect() {
     const token = getToken();
     if (!token) return;
     this.manualClose = false;
+    this.bindLifecycle();
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
     if (this.ws) {
       try {
+        this.ws.onclose = null;
         this.ws.close();
       } catch {}
     }
     const ws = new WebSocket(url);
     this.ws = ws;
     ws.onopen = () => {
-      if (this.pingTimer) window.clearInterval(this.pingTimer);
-      this.pingTimer = window.setInterval(() => {
-        this.send({ type: 'ping' });
-      }, 25000);
+      this.startHeartbeat();
     };
     ws.onmessage = (e) => {
       try {
@@ -63,13 +127,10 @@ class SocketHub {
       } catch {}
     };
     ws.onclose = () => {
-      if (this.pingTimer) {
-        window.clearInterval(this.pingTimer);
-        this.pingTimer = null;
-      }
+      this.stopHeartbeat();
       if (!this.manualClose && getToken()) {
         if (this.timer) window.clearTimeout(this.timer);
-        this.timer = window.setTimeout(() => this.connect(), 2000);
+        this.timer = window.setTimeout(() => this.connect(), 700);
       }
     };
   }
@@ -77,9 +138,10 @@ class SocketHub {
   disconnect() {
     this.manualClose = true;
     if (this.timer) window.clearTimeout(this.timer);
-    if (this.pingTimer) window.clearInterval(this.pingTimer);
+    this.stopHeartbeat();
     if (this.ws) {
       try {
+        this.ws.onclose = null;
         this.ws.close();
       } catch {}
       this.ws = null;
