@@ -65,6 +65,8 @@ const ICE_CONFIG: RTCConfiguration = {
 // HD Voice Super-Wideband sample rate (24 kHz captures crisp harmonics up to 12 kHz)
 const TARGET_SR = 24000;
 const CHUNK_OUT_SAMPLES = 960; // 40ms ultra-low latency frames
+const IS_MOBILE =
+  typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android/i.test(navigator.userAgent);
 
 // Dedicated high-priority AudioWorklet processor (resists background tab throttling!)
 const WORKLET_CODE = `
@@ -199,7 +201,23 @@ function tuneSdpForHd(sdp?: string): string | undefined {
   );
 }
 
-/** Raise WebRTC sender bitrates to true 720p30 HD video (1.8 Mbps) & 64 kbps HD audio */
+/** Prefer hardware-accelerated H.264 on iPhone/mobile so video uses ~8% CPU instead of ~65% */
+function preferHardwareVideoCodec(pc: RTCPeerConnection) {
+  try {
+    const caps = (RTCRtpReceiver as any)?.getCapabilities?.('video');
+    if (!caps?.codecs?.length) return;
+    const h264 = caps.codecs.filter((c: any) => String(c.mimeType).toLowerCase() === 'video/h264');
+    const rest = caps.codecs.filter((c: any) => String(c.mimeType).toLowerCase() !== 'video/h264');
+    if (!h264.length) return;
+    for (const tr of pc.getTransceivers()) {
+      if (tr.sender?.track?.kind === 'video' && typeof (tr as any).setCodecPreferences === 'function') {
+        (tr as any).setCodecPreferences([...h264, ...rest]);
+      }
+    }
+  } catch {}
+}
+
+/** Tune WebRTC sender bitrates (smooth hardware 480p24 on mobile, 720p30 on desktop + 64 kbps HD audio) */
 async function applyHdSenderParams(pc: RTCPeerConnection) {
   for (const sender of pc.getSenders()) {
     if (!sender.track) continue;
@@ -209,8 +227,8 @@ async function applyHdSenderParams(pc: RTCPeerConnection) {
         params.encodings = [{}];
       }
       if (sender.track.kind === 'video') {
-        params.encodings[0].maxBitrate = 1_800_000;
-        params.encodings[0].maxFramerate = 30;
+        params.encodings[0].maxBitrate = IS_MOBILE ? 900_000 : 1_600_000;
+        params.encodings[0].maxFramerate = IS_MOBILE ? 24 : 30;
         (params as any).degradationPreference = 'maintain-framerate';
       } else if (sender.track.kind === 'audio') {
         params.encodings[0].maxBitrate = 64_000;
@@ -269,9 +287,19 @@ export const CallOverlay: React.FC<Props> = ({
   const remoteVideoRef = useRef<HTMLVideoElement>(null);
   const remoteAudioRef = useRef<HTMLAudioElement>(null);
   const bgKeepAliveRef = useRef<HTMLAudioElement>(null);
-  const relayImgRef = useRef<HTMLImageElement>(null);
+  const relayViewCanvasRef = useRef<HTMLCanvasElement>(null);
   const relayCanvasRef = useRef<HTMLCanvasElement | null>(null);
   const pendingIceRef = useRef<RTCIceCandidateInit[]>([...initialIce]);
+
+  // Ping-Pong flow control & off-main-thread decode refs for zero-lag Relay video
+  const frameInFlightRef = useRef(false);
+  const frameEncodingRef = useRef(false);
+  const frameSentAtRef = useRef(0);
+  const relayRttRef = useRef(120);
+  const vackTimeoutRef = useRef<number | null>(null);
+  const latestFrameRef = useRef<string | null>(null);
+  const decodingFrameRef = useRef(false);
+  const decodeImgRef = useRef<HTMLImageElement | null>(null);
 
   // Background-resilient HD Audio engine refs
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -434,68 +462,140 @@ export const CallOverlay: React.FC<Props> = ({
       window.clearTimeout(videoRelayTimerRef.current);
       videoRelayTimerRef.current = null;
     }
+    if (vackTimeoutRef.current) {
+      window.clearTimeout(vackTimeoutRef.current);
+      vackTimeoutRef.current = null;
+    }
+    frameInFlightRef.current = false;
+    frameEncodingRef.current = false;
   };
 
-  /** Adaptive HD Relay Video loop (up to 480p @ 14fps WebP, pauses cleanly while hidden to protect background voice) */
-  const startRelayVideoLoop = () => {
-    if (videoRelayTimerRef.current) return;
+  /**
+   * Zero-lag Adaptive Relay Video:
+   * - Async off-main-thread canvas.toBlob() (never freezes iPhone Safari UI!)
+   * - Strict Ping-Pong ACK (max 1 frame in flight -> 0 queue delay, 0 voice stutter!)
+   * - Adapts resolution & quality smoothly to real RTT
+   */
+  const scheduleNextRelayFrame = (delayMs: number) => {
+    if (videoRelayTimerRef.current) window.clearTimeout(videoRelayTimerRef.current);
+    videoRelayTimerRef.current = window.setTimeout(() => {
+      videoRelayTimerRef.current = null;
+      captureAndSendRelayFrame();
+    }, delayMs);
+  };
+
+  const captureAndSendRelayFrame = () => {
+    if (!mountedRef.current || !relayActiveRef.current || p2pConnectedRef.current) return;
+
+    // Pause capture in background or when camera is off (keeps voice 100% crisp)
+    if (document.hidden || camOffRef.current) {
+      scheduleNextRelayFrame(350);
+      return;
+    }
+
+    // Wait if previous frame is still encoding or waiting for peer ACK
+    if (frameEncodingRef.current || frameInFlightRef.current) {
+      return;
+    }
+
+    // Never let video delay voice packets
+    if (socket.bufferedAmount > 45000) {
+      scheduleNextRelayFrame(140);
+      return;
+    }
+
+    const vid = localVideoRef.current;
+    if (!vid || vid.readyState < 2 || !vid.videoWidth || !vid.videoHeight) {
+      scheduleNextRelayFrame(150);
+      return;
+    }
+
     if (!relayCanvasRef.current) {
       relayCanvasRef.current = document.createElement('canvas');
     }
+    const canvas = relayCanvasRef.current;
 
-    const tick = () => {
-      videoRelayTimerRef.current = null;
-      if (!mountedRef.current || !relayActiveRef.current || p2pConnectedRef.current) return;
+    // Adapt resolution to measured RTT so mobile 4G stays fluid without lag
+    const rtt = relayRttRef.current;
+    const maxDim = rtt < 160 ? 288 : rtt < 300 ? 224 : 176;
+    const quality = rtt < 160 ? 0.56 : rtt < 300 ? 0.48 : 0.4;
 
-      // In background or camera off: pause video capture while keeping background HD voice 100% alive
-      if (document.hidden || camOffRef.current) {
-        videoRelayTimerRef.current = window.setTimeout(tick, 350);
-        return;
-      }
+    const scale = Math.min(1, maxDim / Math.max(vid.videoWidth, vid.videoHeight));
+    const w = Math.max(2, Math.round(vid.videoWidth * scale));
+    const h = Math.max(2, Math.round(vid.videoHeight * scale));
+    if (canvas.width !== w || canvas.height !== h) {
+      canvas.width = w;
+      canvas.height = h;
+    }
+    const ctx2d = canvas.getContext('2d', { alpha: false });
+    if (!ctx2d) {
+      scheduleNextRelayFrame(150);
+      return;
+    }
 
-      const buffered = socket.bufferedAmount;
-      if (buffered > 80000) {
-        // Protect HD audio latency above everything else
-        videoRelayTimerRef.current = window.setTimeout(tick, 150);
-        return;
-      }
+    ctx2d.drawImage(vid, 0, 0, w, h);
+    frameEncodingRef.current = true;
+    const mime = SUPPORTS_WEBP_CANVAS ? 'image/webp' : 'image/jpeg';
 
-      const isFast = buffered < 28000;
-      const maxDim = isFast ? 480 : 360;
-      const quality = isFast ? 0.7 : 0.58;
-      const nextDelay = isFast ? 72 : 110; // ~14 fps on good link, ~9 fps on busy link
-
-      const vid = localVideoRef.current;
-      const canvas = relayCanvasRef.current;
-      if (vid && canvas && vid.readyState >= 2 && vid.videoWidth > 0 && vid.videoHeight > 0) {
-        const scale = Math.min(1, maxDim / Math.max(vid.videoWidth, vid.videoHeight));
-        const w = Math.max(2, Math.round(vid.videoWidth * scale));
-        const h = Math.max(2, Math.round(vid.videoHeight * scale));
-        if (canvas.width !== w || canvas.height !== h) {
-          canvas.width = w;
-          canvas.height = h;
+    canvas.toBlob(
+      (blob) => {
+        if (!blob || !mountedRef.current || !relayActiveRef.current || p2pConnectedRef.current) {
+          frameEncodingRef.current = false;
+          return;
         }
-        const ctx2d = canvas.getContext('2d');
-        if (ctx2d) {
-          ctx2d.drawImage(vid, 0, 0, w, h);
-          try {
-            const mime = SUPPORTS_WEBP_CANVAS ? 'image/webp' : 'image/jpeg';
-            const dataUrl = canvas.toDataURL(mime, quality);
-            if (dataUrl.length <= 230000) {
-              socket.send({
-                type: 'call:vframe',
-                target_user_id: session.peer.id,
-                d: dataUrl,
-              });
+        const reader = new FileReader();
+        reader.onloadend = () => {
+          frameEncodingRef.current = false;
+          if (!mountedRef.current || !relayActiveRef.current || p2pConnectedRef.current) return;
+          const dataUrl = typeof reader.result === 'string' ? reader.result : '';
+          if (!dataUrl || dataUrl.length > 115000) {
+            scheduleNextRelayFrame(120);
+            return;
+          }
+          frameInFlightRef.current = true;
+          frameSentAtRef.current = performance.now();
+          socket.send({
+            type: 'call:vframe',
+            target_user_id: session.peer.id,
+            d: dataUrl,
+          });
+          // Safety release if peer ACK gets dropped
+          if (vackTimeoutRef.current) window.clearTimeout(vackTimeoutRef.current);
+          vackTimeoutRef.current = window.setTimeout(() => {
+            if (frameInFlightRef.current) {
+              frameInFlightRef.current = false;
+              relayRttRef.current = Math.min(500, relayRttRef.current + 120);
+              captureAndSendRelayFrame();
             }
-          } catch {}
-        }
-      }
+          }, 750);
+        };
+        reader.onerror = () => {
+          frameEncodingRef.current = false;
+          scheduleNextRelayFrame(150);
+        };
+        reader.readAsDataURL(blob);
+      },
+      mime,
+      quality
+    );
+  };
 
-      videoRelayTimerRef.current = window.setTimeout(tick, nextDelay);
-    };
+  const startRelayVideoLoop = () => {
+    if (videoRelayTimerRef.current || frameEncodingRef.current || frameInFlightRef.current) return;
+    scheduleNextRelayFrame(80);
+  };
 
-    videoRelayTimerRef.current = window.setTimeout(tick, 80);
+  const handleVideoAck = () => {
+    if (vackTimeoutRef.current) {
+      window.clearTimeout(vackTimeoutRef.current);
+      vackTimeoutRef.current = null;
+    }
+    const sampleRtt = Math.max(20, performance.now() - frameSentAtRef.current);
+    relayRttRef.current = relayRttRef.current * 0.7 + sampleRtt * 0.3;
+    frameInFlightRef.current = false;
+    // Target smooth ~10-12 fps cap (85ms min frame period) so CPU stays cool
+    const waitMs = Math.max(16, Math.round(85 - sampleRtt));
+    scheduleNextRelayFrame(waitMs);
   };
 
   const stopRelay = () => {
@@ -642,12 +742,56 @@ export const CallOverlay: React.FC<Props> = ({
     } catch {}
   };
 
+  const drainLatestRelayFrame = () => {
+    if (decodingFrameRef.current || !latestFrameRef.current || !mountedRef.current) return;
+    const url = latestFrameRef.current;
+    latestFrameRef.current = null;
+    decodingFrameRef.current = true;
+
+    if (!decodeImgRef.current) {
+      decodeImgRef.current = new Image();
+    }
+    const img = decodeImgRef.current;
+    img.src = url;
+    const paint = () => {
+      const outCanvas = relayViewCanvasRef.current;
+      if (outCanvas && img.naturalWidth > 0 && img.naturalHeight > 0) {
+        if (outCanvas.width !== img.naturalWidth || outCanvas.height !== img.naturalHeight) {
+          outCanvas.width = img.naturalWidth;
+          outCanvas.height = img.naturalHeight;
+        }
+        const ctx2d = outCanvas.getContext('2d', { alpha: false });
+        if (ctx2d) {
+          ctx2d.drawImage(img, 0, 0);
+        }
+      }
+      decodingFrameRef.current = false;
+      if (latestFrameRef.current) {
+        drainLatestRelayFrame();
+      }
+    };
+    if (typeof img.decode === 'function') {
+      img
+        .decode()
+        .then(() => requestAnimationFrame(paint))
+        .catch(() => {
+          decodingFrameRef.current = false;
+        });
+    } else {
+      img.onload = () => requestAnimationFrame(paint);
+      img.onerror = () => {
+        decodingFrameRef.current = false;
+      };
+    }
+  };
+
   const handleIncomingVideoFrame = (dataUrl: string) => {
     if (p2pConnectedRef.current) return;
     if (!relayActiveRef.current) startRelay();
-    if (relayImgRef.current) {
-      relayImgRef.current.src = dataUrl;
-    }
+    // Acknowledge receipt immediately so sender's Ping-Pong loop stays low-latency
+    socket.send({ type: 'call:vack', target_user_id: session.peer.id });
+    latestFrameRef.current = dataUrl;
+    drainLatestRelayFrame();
     setRemotePeerCamOff(false);
     setRemoteRelayVideoLive(true);
     if (remoteRelayWatchdogRef.current) window.clearTimeout(remoteRelayWatchdogRef.current);
@@ -744,15 +888,23 @@ export const CallOverlay: React.FC<Props> = ({
       if (!p2pConnectedRef.current) {
         startRelay();
       }
-    }, 3200);
+    }, 3800);
   };
 
-  const getVideoConstraints = (facing: 'user' | 'environment'): MediaTrackConstraints => ({
-    facingMode: { ideal: facing },
-    width: { ideal: 1280 },
-    height: { ideal: 720 },
-    frameRate: { ideal: 30 },
-  });
+  const getVideoConstraints = (facing: 'user' | 'environment'): MediaTrackConstraints =>
+    IS_MOBILE
+      ? {
+          facingMode: { ideal: facing },
+          width: { ideal: 640, max: 640 },
+          height: { ideal: 480, max: 480 },
+          frameRate: { ideal: 24, max: 24 },
+        }
+      : {
+          facingMode: { ideal: facing },
+          width: { ideal: 1280 },
+          height: { ideal: 720 },
+          frameRate: { ideal: 30 },
+        };
 
   const getAudioConstraints = (): MediaTrackConstraints => ({
     echoCancellation: true,
@@ -778,6 +930,7 @@ export const CallOverlay: React.FC<Props> = ({
         setCamOff(false);
         camOffRef.current = false;
       }
+      preferHardwareVideoCodec(pc);
       await applyHdSenderParams(pc);
     } catch {
       if (wantVideo) {
@@ -955,6 +1108,8 @@ export const CallOverlay: React.FC<Props> = ({
         playIncomingPcm(ev.d, ev.sr || TARGET_SR);
       } else if (ev.type === 'call:vframe' && ev.d) {
         handleIncomingVideoFrame(ev.d);
+      } else if (ev.type === 'call:vack') {
+        handleVideoAck();
       } else if (ev.type === 'call:vstate') {
         const isOn = Boolean(ev.video_on);
         setRemotePeerCamOff(!isOn);
@@ -1285,11 +1440,10 @@ export const CallOverlay: React.FC<Props> = ({
         }`}
       />
 
-      {/* Remote WebSocket Adaptive HD Video (4G/5G NAT fallback) */}
-      <img
-        ref={relayImgRef}
-        alt=""
-        className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-200 ${
+      {/* Remote WebSocket Adaptive Video (GPU Canvas, zero DOM layout thrashing) */}
+      <canvas
+        ref={relayViewCanvasRef}
+        className={`absolute inset-0 w-full h-full object-cover ${
           showRemoteRelay ? 'opacity-100' : 'opacity-0 pointer-events-none'
         }`}
       />

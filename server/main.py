@@ -1652,11 +1652,19 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
             elif ev_type == "call:vframe":
                 target_uid = data.get("target_user_id")
                 frame_data = data.get("d")
-                if target_uid and isinstance(frame_data, str) and len(frame_data) <= 240000:
+                if target_uid and isinstance(frame_data, str) and len(frame_data) <= 120000:
                     await hub.send_to_users([int(target_uid)], {
                         "type": "call:vframe",
                         "from_user_id": uid,
                         "d": frame_data,
+                    })
+
+            elif ev_type == "call:vack":
+                target_uid = data.get("target_user_id")
+                if target_uid:
+                    await hub.send_to_users([int(target_uid)], {
+                        "type": "call:vack",
+                        "from_user_id": uid,
                     })
 
             elif ev_type == "call:vstate":
