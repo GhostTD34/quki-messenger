@@ -763,7 +763,7 @@ export const ChatWindow: React.FC<Props> = ({
                 onClick={() => onStartCall(chat.other_user!, false)}
                 aria-label="Аудиозвонок"
                 title="Аудиозвонок"
-                className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
               >
                 <Phone className="w-[17px] h-[17px]" />
               </button>
@@ -772,7 +772,7 @@ export const ChatWindow: React.FC<Props> = ({
                 onClick={() => onStartCall(chat.other_user!, true)}
                 aria-label="Видеозвонок"
                 title="Видеозвонок"
-                className="w-9 h-9 rounded-full hidden sm:flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
+                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
               >
                 <Video className="w-[18px] h-[18px]" />
               </button>
@@ -786,7 +786,7 @@ export const ChatWindow: React.FC<Props> = ({
               onClick={() => onStartWatchTogether(chat)}
               aria-label="Смотреть Qukis вместе"
               title="Смотреть Qukis вместе"
-              className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-accent hover:bg-tg-hover transition-colors"
+              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-accent hover:bg-tg-hover transition-colors"
             >
               <Tv className="w-[18px] h-[18px]" />
             </button>
@@ -802,7 +802,7 @@ export const ChatWindow: React.FC<Props> = ({
             }}
             aria-label="Поиск по чату"
             title="Поиск по чату"
-            className={`w-9 h-9 rounded-full flex items-center justify-center hover:bg-tg-hover transition-colors ${
+            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center hover:bg-tg-hover transition-colors ${
               searchOpen ? 'text-tg-accent' : 'text-tg-muted hover:text-tg-text'
             }`}
           >
@@ -826,7 +826,7 @@ export const ChatWindow: React.FC<Props> = ({
             onClick={() => setThemeOpen((v) => !v)}
             aria-label="Цвет сообщений"
             title="Цвет сообщений"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
+            className="hidden sm:flex w-9 h-9 rounded-full items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
           >
             <Palette className="w-[17px] h-[17px]" />
           </button>

@@ -1649,6 +1649,33 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                         "sr": data.get("sr", 16000),
                     })
 
+            elif ev_type == "call:vframe":
+                target_uid = data.get("target_user_id")
+                frame_data = data.get("d")
+                if target_uid and isinstance(frame_data, str) and len(frame_data) <= 140000:
+                    await hub.send_to_users([int(target_uid)], {
+                        "type": "call:vframe",
+                        "from_user_id": uid,
+                        "d": frame_data,
+                    })
+
+            elif ev_type == "call:vstate":
+                target_uid = data.get("target_user_id")
+                if target_uid:
+                    await hub.send_to_users([int(target_uid)], {
+                        "type": "call:vstate",
+                        "from_user_id": uid,
+                        "video_on": bool(data.get("video_on", False)),
+                    })
+
+            elif ev_type in {"call:reoffer", "call:reanswer"}:
+                target_uid = data.get("target_user_id")
+                if target_uid:
+                    await hub.send_to_users([int(target_uid)], {
+                        **data,
+                        "from_user_id": uid,
+                    })
+
             elif ev_type == "call:ice":
                 target_uid = data.get("target_user_id")
                 if target_uid and data.get("candidate"):

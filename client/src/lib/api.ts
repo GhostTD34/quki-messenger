@@ -86,6 +86,10 @@ class SocketHub {
     }
   }
 
+  get bufferedAmount(): number {
+    return this.ws ? this.ws.bufferedAmount : 0;
+  }
+
   send(payload: any) {
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
