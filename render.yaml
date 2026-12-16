@@ -1,0 +1,9 @@
+services:
+  - type: web
+    name: quki-messenger
+    runtime: docker
+    plan: free
+    healthCheckPath: /healthz
+    envVars:
+      - key: QUKI_SECRET
+        generateValue: true

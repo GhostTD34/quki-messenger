@@ -1,0 +1,13 @@
+.git
+.venv
+.tools
+__pycache__
+*.pyc
+data/
+client/node_modules
+client/dist
+uploads/avatars/
+uploads/posts/
+uploads/stories/
+uploads/chat/
+start.bat

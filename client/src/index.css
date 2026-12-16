@@ -1,0 +1,152 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  --tg-bg: 232 237 242;
+  --tg-feed-bg: 255 255 255;
+  --tg-sidebar: 255 255 255;
+  --tg-surface: 244 244 246;
+  --tg-hover: rgba(0, 0, 0, 0.045);
+  --tg-border: 219 219 219;
+  --tg-text: 17 17 17;
+  --tg-muted: 105 110 117;
+  --tg-subtle: 148 154 162;
+  --tg-active-row: 51 144 236;
+  --tg-bubble-out: 238 255 222;
+  --tg-bubble-out-text: #111111;
+  --tg-bubble-in: 255 255 255;
+  --tg-tick-read: #4FAE4E;
+  --tg-quote-out-bg: rgba(79, 174, 78, 0.14);
+  --tg-quote-out-border: #4FAE4E;
+  --tg-quote-out-name: #2E7D32;
+  --tg-quote-in-bg: rgba(51, 144, 236, 0.1);
+  --tg-rx-bg: rgba(0, 0, 0, 0.06);
+  --tg-rx-out-bg: rgba(79, 174, 78, 0.16);
+}
+
+html.dark {
+  --tg-bg: 14 14 14;
+  --tg-feed-bg: 10 10 10;
+  --tg-sidebar: 24 24 24;
+  --tg-surface: 34 34 36;
+  --tg-hover: rgba(255, 255, 255, 0.06);
+  --tg-border: 38 38 40;
+  --tg-text: 245 245 245;
+  --tg-muted: 142 142 147;
+  --tg-subtle: 104 104 110;
+  --tg-active-row: 43 82 120;
+  --tg-bubble-out: 43 82 120;
+  --tg-bubble-out-text: #FFFFFF;
+  --tg-bubble-in: 33 33 35;
+  --tg-tick-read: #6CC1FF;
+  --tg-quote-out-bg: rgba(0, 0, 0, 0.22);
+  --tg-quote-out-border: #7BC2FF;
+  --tg-quote-out-name: #8ECEFF;
+  --tg-quote-in-bg: rgba(255, 255, 255, 0.06);
+  --tg-rx-bg: rgba(255, 255, 255, 0.09);
+  --tg-rx-out-bg: rgba(0, 0, 0, 0.22);
+}
+
+html,
+body,
+#root {
+  height: 100vh;
+  height: 100dvh;
+  width: 100%;
+  overflow: hidden;
+}
+
+::-webkit-scrollbar {
+  width: 5px;
+  height: 5px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: rgba(142, 142, 147, 0.28);
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: rgba(142, 142, 147, 0.45);
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+
+/* Subtle Telegram wallpaper texture */
+.tg-wallpaper {
+  background-color: rgb(var(--tg-bg));
+  background-image: radial-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px);
+  background-size: 22px 22px;
+}
+html:not(.dark) .tg-wallpaper {
+  background-image: radial-gradient(rgba(0, 0, 0, 0.05) 1px, transparent 1px);
+}
+
+/* Calm solid Telegram outgoing bubble themes */
+html.dark .chat-theme-obsidian { --tg-bubble-out: 43 82 120; --tg-bubble-out-text: #FFFFFF; }
+html.dark .chat-theme-neon     { --tg-bubble-out: 90 78 158; --tg-bubble-out-text: #FFFFFF; }
+html.dark .chat-theme-aurora   { --tg-bubble-out: 34 84 68; --tg-bubble-out-text: #FFFFFF; }
+html.dark .chat-theme-sunset   { --tg-bubble-out: 54 54 58; --tg-bubble-out-text: #FFFFFF; }
+
+html:not(.dark) .chat-theme-obsidian {
+  --tg-bubble-out: 238 255 222;
+  --tg-bubble-out-text: #111111;
+  --tg-tick-read: #4FAE4E;
+  --tg-quote-out-bg: rgba(79, 174, 78, 0.14);
+  --tg-quote-out-border: #4FAE4E;
+  --tg-quote-out-name: #2E7D32;
+}
+html:not(.dark) .chat-theme-neon {
+  --tg-bubble-out: 237 233 254;
+  --tg-bubble-out-text: #111111;
+  --tg-tick-read: #6D28D9;
+  --tg-quote-out-bg: rgba(109, 40, 217, 0.1);
+  --tg-quote-out-border: #7C3AED;
+  --tg-quote-out-name: #5B21B6;
+}
+html:not(.dark) .chat-theme-aurora {
+  --tg-bubble-out: 220 252 231;
+  --tg-bubble-out-text: #111111;
+  --tg-tick-read: #059669;
+  --tg-quote-out-bg: rgba(5, 150, 105, 0.12);
+  --tg-quote-out-border: #059669;
+  --tg-quote-out-name: #047857;
+}
+html:not(.dark) .chat-theme-sunset {
+  --tg-bubble-out: 229 231 235;
+  --tg-bubble-out-text: #111111;
+  --tg-tick-read: #4B5563;
+  --tg-quote-out-bg: rgba(0, 0, 0, 0.06);
+  --tg-quote-out-border: #6B7280;
+  --tg-quote-out-name: #374151;
+}
+
+/* Authentic thin Instagram story gradient ring (unseen only) */
+.ig-ring-unseen {
+  background: linear-gradient(45deg, #f09433 0%, #e6683c 25%, #dc2743 50%, #cc2366 75%, #bc1888 100%);
+}
+
+@keyframes heartPop {
+  0% { transform: scale(0.35); opacity: 0; }
+  30% { transform: scale(1.12); opacity: 1; }
+  100% { transform: scale(1.25); opacity: 0; }
+}
+.animate-heart-pop {
+  animation: heartPop 0.72s ease forwards;
+}
+
+@keyframes kenBurns {
+  0% { transform: scale(1) translate3d(0, 0, 0); }
+  50% { transform: scale(1.07) translate3d(-1%, -1.5%, 0); }
+  100% { transform: scale(1) translate3d(0, 0, 0); }
+}
+.animate-ken-burns {
+  animation: kenBurns 14s ease-in-out infinite;
+}

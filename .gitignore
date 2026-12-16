@@ -1,0 +1,20 @@
+# Local runtimes & environments
+.venv/
+.tools/
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db
+
+# Node / Vite
+client/node_modules/
+client/dist/
+
+# Local SQLite database & secret media
+data/
+
+# User-generated uploads (keep uploads/seed/ tracked for demo media)
+uploads/avatars/
+uploads/posts/
+uploads/stories/
+uploads/chat/

@@ -1,0 +1,360 @@
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  BadgeCheck,
+  ChevronLeft,
+  ChevronRight,
+  Send,
+  Star,
+  Trash2,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
+import { api } from '../lib/api';
+import { formatRelative } from '../lib/format';
+import type { StoryGroup, User } from '../types';
+
+interface Props {
+  me: User;
+  groups: StoryGroup[];
+  startGroupIndex: number;
+  onClose: () => void;
+  onToast: (msg: string) => void;
+}
+
+export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onClose, onToast }) => {
+  const [gIdx, setGIdx] = useState(startGroupIndex);
+  const [sIdx, setSIdx] = useState(0);
+  const [progress, setProgress] = useState(0);
+  const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(false);
+  const [reply, setReply] = useState('');
+
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const pointerDownAt = useRef<number>(0);
+
+  const group = groups[gIdx];
+  const story = group?.stories[sIdx];
+
+  useEffect(() => {
+    if (!story) return;
+    if (!story.viewed) {
+      api(`/api/stories/${story.id}/view`, { method: 'POST' }).catch(() => {});
+    }
+  }, [story?.id]);
+
+  useEffect(() => {
+    setProgress(0);
+  }, [gIdx, sIdx]);
+
+  const goNext = useCallback(() => {
+    const g = groups[gIdx];
+    if (!g) return onClose();
+    if (sIdx + 1 < g.stories.length) {
+      setSIdx((s) => s + 1);
+    } else if (gIdx + 1 < groups.length) {
+      setGIdx((gI) => gI + 1);
+      setSIdx(0);
+    } else {
+      onClose();
+    }
+  }, [groups, gIdx, sIdx, onClose]);
+
+  const goPrev = useCallback(() => {
+    if (sIdx > 0) {
+      setSIdx((s) => s - 1);
+    } else if (gIdx > 0) {
+      setGIdx((gI) => gI - 1);
+      setSIdx(groups[gIdx - 1].stories.length - 1);
+    } else {
+      setProgress(0);
+    }
+  }, [groups, gIdx, sIdx]);
+
+  // Pause/play video story when paused changes
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!vid || story?.media_type !== 'video') return;
+    if (paused) vid.pause();
+    else vid.play().catch(() => {});
+  }, [paused, story?.id, story?.media_type]);
+
+  // Keyboard navigation
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.target instanceof HTMLInputElement) {
+        if (e.key === 'Escape') onClose();
+        return;
+      }
+      if (e.key === 'Escape') onClose();
+      else if (e.key === 'ArrowRight') goNext();
+      else if (e.key === 'ArrowLeft') goPrev();
+    };
+    window.addEventListener('keydown', onKey);
+    const handleDeleteStory = async () => {
+    try {
+      await api(`/api/stories/${story.id}`, { method: 'DELETE' });
+      onToast('Сторис удалена');
+      onClose();
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  return () => window.removeEventListener('keydown', onKey);
+  }, [goNext, goPrev, onClose]);
+
+  // Image story progress timer (videos drive progress via onTimeUpdate)
+  useEffect(() => {
+    if (paused || !story || story.media_type === 'video') return;
+    const id = window.setInterval(() => {
+      setProgress((p) => Math.min(100, p + 1.8));
+    }, 80);
+    const handleDeleteStory = async () => {
+    try {
+      await api(`/api/stories/${story.id}`, { method: 'DELETE' });
+      onToast('Сторис удалена');
+      onClose();
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  return () => window.clearInterval(id);
+  }, [paused, story?.id, story?.media_type]);
+
+  // Advance safely outside state updater (StrictMode-safe!)
+  useEffect(() => {
+    if (progress >= 100 && story?.media_type !== 'video') {
+      goNext();
+    }
+  }, [progress, goNext, story?.media_type]);
+
+  if (!group || !story) return null;
+  const isMine = group.user.id === me.id;
+
+  const sendReply = async (text: string) => {
+    if (!text.trim()) return;
+    try {
+      await api(`/api/stories/${story.id}/reply`, { method: 'POST', json: { text: text.trim() } });
+      setReply('');
+      setPaused(false);
+      onToast(`Ответ отправлен (${group.user.display_name})`);
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  // Only navigate on quick tap (< 220ms), never after hold-to-pause!
+  const handleZoneClick = (dir: 'prev' | 'next') => {
+    const heldMs = Date.now() - pointerDownAt.current;
+    if (heldMs > 220) return;
+    if (dir === 'prev') goPrev();
+    else goNext();
+  };
+
+  const handleDeleteStory = async () => {
+    try {
+      await api(`/api/stories/${story.id}`, { method: 'DELETE' });
+      onToast('Сторис удалена');
+      onClose();
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label={`Сторис ${group.user.display_name}`}
+      className="fixed inset-0 z-50 bg-black/95 backdrop-blur-md flex items-center justify-center p-0 sm:p-4"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      {/* Desktop Outer Prev Arrow */}
+      <button
+        type="button"
+        onClick={goPrev}
+        aria-label="Предыдущая сторис"
+        className="hidden sm:flex w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center mr-4 transition"
+      >
+        <ChevronLeft className="w-6 h-6" />
+      </button>
+
+      <div className="relative w-full h-full sm:max-w-[395px] sm:h-[min(88dvh,720px)] sm:rounded-2xl overflow-hidden bg-[#111] flex flex-col shadow-2xl sm:border sm:border-white/10">
+        {story.media_type === 'video' ? (
+          <video
+            ref={videoRef}
+            src={story.media_url}
+            autoPlay
+            muted={muted}
+            playsInline
+            onTimeUpdate={(e) => {
+              const v = e.currentTarget;
+              if (v.duration) setProgress((v.currentTime / v.duration) * 100);
+            }}
+            onEnded={goNext}
+            className="absolute inset-0 w-full h-full object-cover"
+          />
+        ) : (
+          <img src={story.media_url} alt="" className="absolute inset-0 w-full h-full object-cover" />
+        )}
+
+        {/* Top Progress + User */}
+        <div className="relative z-10 p-3 pt-[max(12px,env(safe-area-inset-top))] pb-8 bg-gradient-to-b from-black/75 via-black/30 to-transparent">
+          <div className="flex gap-1 mb-2.5">
+            {group.stories.map((st, idx) => (
+              <div key={st.id} className="flex-1 h-[2.5px] rounded-full bg-white/30 overflow-hidden">
+                <div
+                  className="h-full bg-white transition-all duration-75"
+                  style={{ width: `${idx < sIdx ? 100 : idx === sIdx ? Math.min(100, progress) : 0}%` }}
+                />
+              </div>
+            ))}
+          </div>
+
+          <div className="flex items-center justify-between text-white">
+            <div className="flex items-center gap-2.5">
+              <img src={group.user.avatar_url} alt="" className="w-8 h-8 rounded-full object-cover border border-white/30" />
+              <div>
+                <div className="text-[13px] font-medium flex items-center gap-1 drop-shadow">
+                  {group.user.display_name}
+                  {group.user.is_verified && <BadgeCheck className="w-3.5 h-3.5 text-tg-accent" />}
+                </div>
+                <div className="text-[11px] text-white/80 drop-shadow">{formatRelative(story.created_at)}</div>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-1.5">
+              {story.close_friends_only && (
+                <span className="px-2 py-0.5 rounded-full bg-emerald-500 text-white text-[10.5px] font-semibold inline-flex items-center gap-1">
+                  <Star className="w-3 h-3 fill-white" /> Близкие
+                </span>
+              )}
+              {isMine && (
+                <button
+                  type="button"
+                  onClick={handleDeleteStory}
+                  aria-label="Удалить сторис"
+                  title="Удалить сторис"
+                  className="w-8 h-8 rounded-full bg-black/45 hover:bg-rose-600/80 flex items-center justify-center transition"
+                >
+                  <Trash2 className="w-4 h-4" />
+                </button>
+              )}
+              {story.media_type === 'video' && (
+                <button
+                  type="button"
+                  onClick={() => setMuted((m) => !m)}
+                  aria-label={muted ? 'Включить звук' : 'Выключить звук'}
+                  className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 flex items-center justify-center"
+                >
+                  {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Закрыть сторис"
+                className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 flex items-center justify-center"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          </div>
+        </div>
+
+        {/* Left / Right Tap Zones + Hold to Pause (without accidental skip on release!) */}
+        <div
+          className="relative z-10 flex-1 flex select-none"
+          onPointerDown={() => {
+            pointerDownAt.current = Date.now();
+            setPaused(true);
+          }}
+          onPointerUp={() => setPaused(false)}
+          onPointerCancel={() => setPaused(false)}
+          onPointerLeave={() => setPaused(false)}
+        >
+          <button
+            type="button"
+            aria-label="Предыдущая сторис"
+            className="w-1/3 h-full cursor-pointer focus:outline-none"
+            onClick={() => handleZoneClick('prev')}
+          />
+          <button
+            type="button"
+            aria-label="Следующая сторис"
+            className="w-2/3 h-full cursor-pointer focus:outline-none"
+            onClick={() => handleZoneClick('next')}
+          />
+        </div>
+
+        {/* Bottom Caption & Reply with Scrim */}
+        <div className="relative z-10 p-3.5 pb-[max(14px,env(safe-area-inset-bottom))] pt-14 bg-gradient-to-t from-black/90 via-black/55 to-transparent text-white space-y-2.5">
+          {story.caption && <p className="text-[14px] leading-snug drop-shadow">{story.caption}</p>}
+
+          {!isMine ? (
+            <>
+              <div className="flex items-center justify-center gap-2">
+                {['🔥', '❤️', '😂', '👏', '😮'].map((em) => (
+                  <button
+                    key={em}
+                    type="button"
+                    onClick={() => sendReply(em)}
+                    className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-[18px] transition"
+                  >
+                    {em}
+                  </button>
+                ))}
+              </div>
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  sendReply(reply);
+                }}
+                className="flex items-center gap-2"
+              >
+                <input
+                  type="text"
+                  value={reply}
+                  aria-label="Ответить на сторис"
+                  onFocus={() => setPaused(true)}
+                  onBlur={() => setPaused(false)}
+                  onChange={(e) => setReply(e.target.value)}
+                  placeholder="Ответить на сторис..."
+                  className="flex-1 h-10 px-4 rounded-full bg-white/15 border border-white/25 text-[13.5px] placeholder:text-white/75 focus:outline-none focus:border-white/50"
+                />
+                <button
+                  type="submit"
+                  disabled={!reply.trim()}
+                  aria-label="Отправить ответ"
+                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                    reply.trim()
+                      ? 'bg-tg-accent text-white'
+                      : 'bg-white/15 text-white/50 cursor-default'
+                  }`}
+                >
+                  <Send className="w-4 h-4" />
+                </button>
+              </form>
+            </>
+          ) : (
+            <div className="text-center text-[12px] text-white/75">
+              Просмотров: {story.views_count || 1}
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Desktop Outer Next Arrow */}
+      <button
+        type="button"
+        onClick={goNext}
+        aria-label="Следующая сторис"
+        className="hidden sm:flex w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center ml-4 transition"
+      >
+        <ChevronRight className="w-6 h-6" />
+      </button>
+    </div>
+  );
+};
