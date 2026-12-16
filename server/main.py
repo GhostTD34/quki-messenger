@@ -1639,7 +1639,26 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                     else:
                         conn.close()
 
-            elif ev_type in {"call:offer", "call:answer", "call:ice", "call:reject", "call:end"}:
+            elif ev_type == "call:pcm":
+                target_uid = data.get("target_user_id")
+                if target_uid and data.get("d"):
+                    await hub.send_to_users([int(target_uid)], {
+                        "type": "call:pcm",
+                        "from_user_id": uid,
+                        "d": data["d"],
+                        "sr": data.get("sr", 16000),
+                    })
+
+            elif ev_type == "call:ice":
+                target_uid = data.get("target_user_id")
+                if target_uid and data.get("candidate"):
+                    await hub.send_to_users([int(target_uid)], {
+                        "type": "call:ice",
+                        "from_user_id": uid,
+                        "candidate": data["candidate"],
+                    })
+
+            elif ev_type in {"call:offer", "call:answer", "call:reject", "call:end"}:
                 target_uid = data.get("target_user_id")
                 if target_uid:
                     conn = get_conn()

@@ -70,6 +70,7 @@ export default function App() {
   const [zoomImg, setZoomImg] = useState<string | null>(null);
   const [secretViewUrl, setSecretViewUrl] = useState<string | null>(null);
   const [callSession, setCallSession] = useState<CallSession | null>(null);
+  const earlyIceRef = useRef<Record<number, RTCIceCandidateInit[]>>({});
   const [watchTogetherChatId, setWatchTogetherChatId] = useState<number | null>(null);
   const [watchInitialIdx, setWatchInitialIdx] = useState<number>(0);
   const [editProfileState, setEditProfileState] = useState<{
@@ -366,6 +367,10 @@ export default function App() {
         refreshStories();
       } else if (ev.type === 'note:updated') {
         refreshNotes();
+      } else if (ev.type === 'call:ice' && ev.from_user_id && ev.candidate && !callSessionRef.current) {
+        const list = earlyIceRef.current[ev.from_user_id] || [];
+        list.push(ev.candidate);
+        earlyIceRef.current[ev.from_user_id] = list;
       } else if (ev.type === 'call:offer' && ev.from_user && !callSessionRef.current) {
         setCallSession({
           direction: 'incoming',
@@ -680,7 +685,11 @@ export default function App() {
       {callSession && (
         <CallOverlay
           session={callSession}
-          onClose={() => setCallSession(null)}
+          initialIce={earlyIceRef.current[callSession.peer.id] || []}
+          onClose={() => {
+            delete earlyIceRef.current[callSession.peer.id];
+            setCallSession(null);
+          }}
           onToast={showToast}
         />
       )}
