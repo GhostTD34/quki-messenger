@@ -102,6 +102,7 @@ export interface Message {
   story_preview: {
     id: number;
     media_url: string;
+    media_type?: 'image' | 'video';
     caption: string;
     username: string;
     display_name: string;

@@ -63,7 +63,7 @@ export default function App() {
   const [createStoryOpen, setCreateStoryOpen] = useState(false);
   const [noteModalOpen, setNoteModalOpen] = useState(false);
   const [inspectNote, setInspectNote] = useState<Note | null>(null);
-  const [groupInfoChat, setGroupInfoChat] = useState<Chat | null>(null);
+  const [groupInfoChatId, setGroupInfoChatId] = useState<number | null>(null);
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
   const [commentsPost, setCommentsPost] = useState<Post | null>(null);
   const [sharePost, setSharePost] = useState<Post | null>(null);
@@ -72,6 +72,10 @@ export default function App() {
   const [secretViewUrl, setSecretViewUrl] = useState<string | null>(null);
   const [callSession, setCallSession] = useState<CallSession | null>(null);
   const earlyIceRef = useRef<Record<number, RTCIceCandidateInit[]>>({});
+  const typingExpireTimersRef = useRef<Record<string, number>>({});
+  const toastTimersRef = useRef<Set<number>>(new Set());
+  const loadingOlderRef = useRef(false);
+  const bootedRef = useRef(false);
   const [watchTogetherChatId, setWatchTogetherChatId] = useState<number | null>(null);
   const [watchInitialIdx, setWatchInitialIdx] = useState<number>(0);
   const [editProfileState, setEditProfileState] = useState<{
@@ -81,47 +85,48 @@ export default function App() {
 
   const [toasts, setToasts] = useState<Array<{ id: number; text: string }>>([]);
 
-  // Fresh refs for WebSocket callback
+  // Fresh refs for WebSocket callback & async handlers
   const userRef = useRef<User | null>(null);
   const activeChatRef = useRef<number | null>(null);
   const activeTabRef = useRef<MainTab>('chats');
+  const feedModeRef = useRef<'feed' | 'following'>('feed');
   const callSessionRef = useRef<CallSession | null>(null);
   userRef.current = user;
   activeChatRef.current = activeChatId;
   activeTabRef.current = activeTab;
+  feedModeRef.current = feedMode;
   callSessionRef.current = callSession;
 
   useEffect(() => {
     document.documentElement.classList.toggle('dark', dark);
     localStorage.setItem('quki_dark', dark ? '1' : '0');
     const meta = document.getElementById('meta-theme-color');
-    if (meta) meta.setAttribute('content', dark ? '#0E0E0E' : '#FFFFFF');
+    if (meta) meta.setAttribute('content', dark ? '#080A10' : '#EAF0F8');
   }, [dark]);
 
-  // Prime Web Audio sound context on first tap so incoming call ringtones play on iOS/Android
+  // Keep Web Audio unlocked across taps & background returns for incoming call ringtones
   useEffect(() => {
-    const unlock = () => {
-      primeCallSounds();
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('touchstart', unlock);
-      window.removeEventListener('keydown', unlock);
-    };
-    window.addEventListener('pointerdown', unlock, { passive: true });
-    window.addEventListener('touchstart', unlock, { passive: true });
+    const unlock = () => primeCallSounds();
+    window.addEventListener('touchend', unlock, { passive: true });
+    window.addEventListener('click', unlock, { passive: true });
     window.addEventListener('keydown', unlock, { passive: true });
     return () => {
-      window.removeEventListener('pointerdown', unlock);
-      window.removeEventListener('touchstart', unlock);
+      window.removeEventListener('touchend', unlock);
+      window.removeEventListener('click', unlock);
       window.removeEventListener('keydown', unlock);
+      toastTimersRef.current.forEach((id) => window.clearTimeout(id));
+      Object.values(typingExpireTimersRef.current).forEach((id) => window.clearTimeout(id));
     };
   }, []);
 
   const showToast = useCallback((text: string) => {
     const id = Date.now() + Math.random();
     setToasts((prev) => [...prev, { id, text }]);
-    window.setTimeout(() => {
+    const tid = window.setTimeout(() => {
+      toastTimersRef.current.delete(tid);
       setToasts((prev) => prev.filter((t) => t.id !== id));
     }, 2800);
+    toastTimersRef.current.add(tid);
   }, []);
 
   const refreshChats = useCallback(async () => {
@@ -130,13 +135,11 @@ export default function App() {
     return res.chats || [];
   }, []);
 
-  const refreshPosts = useCallback(
-    async (mode: 'feed' | 'following' = feedMode) => {
-      const res = await api<{ posts: Post[] }>(`/api/posts?tab=${mode}`);
-      setPosts(res.posts || []);
-    },
-    [feedMode]
-  );
+  const refreshPosts = useCallback(async (mode?: 'feed' | 'following') => {
+    const targetMode = mode ?? feedModeRef.current;
+    const res = await api<{ posts: Post[] }>(`/api/posts?tab=${targetMode}`);
+    setPosts(res.posts || []);
+  }, []);
 
   const refreshStories = useCallback(async () => {
     const res = await api<{ story_groups: StoryGroup[] }>('/api/stories');
@@ -156,15 +159,26 @@ export default function App() {
   const selectChat = useCallback(
     async (chatId: number) => {
       setActiveTab('chats');
+      activeChatRef.current = chatId;
       setActiveChatId(chatId);
+      setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, unread_count: 0 } : c)));
       try {
         const res = await api<{ messages: Message[]; has_more: boolean }>(
           `/api/chats/${chatId}/messages?limit=50`
         );
-        setMessagesByChat((prev) => ({ ...prev, [chatId]: res.messages || [] }));
+        const fetched = res.messages || [];
+        setMessagesByChat((prev) => {
+          const existing = prev[chatId] || [];
+          const maxFetchedId = fetched.length ? fetched[fetched.length - 1].id : 0;
+          const newerRealtime = existing.filter(
+            (m) => m.id > maxFetchedId && !fetched.some((f) => f.id === m.id)
+          );
+          return { ...prev, [chatId]: [...fetched, ...newerRealtime] };
+        });
         setHasMoreByChat((prev) => ({ ...prev, [chatId]: Boolean(res.has_more) }));
-        setChats((prev) => prev.map((c) => (c.id === chatId ? { ...c, unread_count: 0 } : c)));
-        api(`/api/chats/${chatId}/read`, { method: 'POST' }).catch(() => {});
+        if (activeChatRef.current === chatId) {
+          api(`/api/chats/${chatId}/read`, { method: 'POST' }).catch(() => {});
+        }
       } catch (err: any) {
         showToast(err.message);
       }
@@ -173,21 +187,28 @@ export default function App() {
   );
 
   const loadOlderMessages = useCallback(async () => {
-    if (!activeChatId) return;
+    if (!activeChatId || loadingOlderRef.current) return;
     const current = messagesByChat[activeChatId] || [];
     if (!current.length) return;
+    loadingOlderRef.current = true;
     const oldestId = current[0].id;
+    const targetChatId = activeChatId;
     try {
       const res = await api<{ messages: Message[]; has_more: boolean }>(
-        `/api/chats/${activeChatId}/messages?before_id=${oldestId}&limit=50`
+        `/api/chats/${targetChatId}/messages?before_id=${oldestId}&limit=50`
       );
-      setMessagesByChat((prev) => ({
-        ...prev,
-        [activeChatId]: [...(res.messages || []), ...(prev[activeChatId] || [])],
-      }));
-      setHasMoreByChat((prev) => ({ ...prev, [activeChatId]: Boolean(res.has_more) }));
+      const older = res.messages || [];
+      setMessagesByChat((prev) => {
+        const cur = prev[targetChatId] || [];
+        const existingIds = new Set(cur.map((m) => m.id));
+        const uniqueOlder = older.filter((m) => !existingIds.has(m.id));
+        return { ...prev, [targetChatId]: [...uniqueOlder, ...cur] };
+      });
+      setHasMoreByChat((prev) => ({ ...prev, [targetChatId]: Boolean(res.has_more) }));
     } catch (err: any) {
       showToast(err.message);
+    } finally {
+      loadingOlderRef.current = false;
     }
   }, [activeChatId, messagesByChat, showToast]);
 
@@ -211,6 +232,8 @@ export default function App() {
   );
 
   useEffect(() => {
+    if (bootedRef.current) return;
+    bootedRef.current = true;
     (async () => {
       try {
         const demo = await api<{ accounts: User[] }>('/api/demo-accounts');
@@ -245,14 +268,43 @@ export default function App() {
           return next;
         });
       } else if (ev.type === 'typing') {
+        const key = `${ev.chat_id}:${ev.user_id}`;
+        if (typingExpireTimersRef.current[key]) {
+          window.clearTimeout(typingExpireTimersRef.current[key]);
+          delete typingExpireTimersRef.current[key];
+        }
         setTypingByChat((prev) => {
           const copy = { ...(prev[ev.chat_id] || {}) };
           if (ev.is_typing) copy[ev.user_id] = ev.display_name || 'Собеседник';
           else delete copy[ev.user_id];
           return { ...prev, [ev.chat_id]: copy };
         });
+        if (ev.is_typing) {
+          typingExpireTimersRef.current[key] = window.setTimeout(() => {
+            delete typingExpireTimersRef.current[key];
+            setTypingByChat((prev) => {
+              const cur = prev[ev.chat_id];
+              if (!cur || !cur[ev.user_id]) return prev;
+              const copy = { ...cur };
+              delete copy[ev.user_id];
+              return { ...prev, [ev.chat_id]: copy };
+            });
+          }, 4200);
+        }
       } else if (ev.type === 'message:new') {
         const { chat_id, message } = ev as { chat_id: number; message: Message };
+        const tkey = `${chat_id}:${message.sender_id}`;
+        if (typingExpireTimersRef.current[tkey]) {
+          window.clearTimeout(typingExpireTimersRef.current[tkey]);
+          delete typingExpireTimersRef.current[tkey];
+        }
+        setTypingByChat((prev) => {
+          const cur = prev[chat_id];
+          if (!cur || !cur[message.sender_id]) return prev;
+          const copy = { ...cur };
+          delete copy[message.sender_id];
+          return { ...prev, [chat_id]: copy };
+        });
         setMessagesByChat((prev) => {
           const list = prev[chat_id];
           if (!list || list.some((m) => m.id === message.id)) return prev;
@@ -299,11 +351,18 @@ export default function App() {
           };
         });
         setChats((prev) =>
-          prev.map((c) =>
-            c.id === ev.chat_id && c.last_message?.id === ev.message_id
-              ? { ...c, last_message: { ...c.last_message, text: ev.text, edited_at: ev.edited_at } }
-              : c
-          )
+          prev.map((c) => {
+            if (c.id !== ev.chat_id) return c;
+            const nextLast =
+              c.last_message?.id === ev.message_id
+                ? { ...c.last_message, text: ev.text, edited_at: ev.edited_at }
+                : c.last_message;
+            const nextPin =
+              c.pinned_message?.id === ev.message_id
+                ? { ...c.pinned_message, text: ev.text, edited_at: ev.edited_at }
+                : c.pinned_message;
+            return { ...c, last_message: nextLast, pinned_message: nextPin };
+          })
         );
       } else if (ev.type === 'message:deleted') {
         setMessagesByChat((prev) => {
@@ -372,6 +431,13 @@ export default function App() {
             ),
           };
         });
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === ev.chat_id && c.last_message?.id === ev.message_id
+              ? { ...c, last_message: { ...c.last_message, is_burned: true, media_url: '' } }
+              : c
+          )
+        );
       } else if (ev.type === 'chat:theme') {
         setChats((prev) =>
           prev.map((c) => (c.id === ev.chat_id ? { ...c, theme: ev.theme } : c))
@@ -379,24 +445,57 @@ export default function App() {
       } else if (ev.type === 'chat:created') {
         refreshChats();
       } else if (ev.type === 'post:new') {
-        setPosts((prev) => (prev.some((p) => p.id === ev.post.id) ? prev : [ev.post, ...prev]));
+        if (
+          feedModeRef.current === 'feed' ||
+          ev.post?.author?.id === me.id ||
+          ev.post?.author_following
+        ) {
+          setPosts((prev) => (prev.some((p) => p.id === ev.post.id) ? prev : [ev.post, ...prev]));
+        }
       } else if (ev.type === 'post:deleted') {
         setPosts((prev) => prev.filter((p) => p.id !== ev.post_id));
+        setLightboxPost((cur) => (cur?.id === ev.post_id ? null : cur));
+        setCommentsPost((cur) => (cur?.id === ev.post_id ? null : cur));
+        setSharePost((cur) => (cur?.id === ev.post_id ? null : cur));
       } else if (ev.type === 'story:new') {
         refreshStories();
       } else if (ev.type === 'note:updated') {
         refreshNotes();
       } else if (ev.type === 'call:ice' && ev.from_user_id && ev.candidate && !callSessionRef.current) {
         const list = earlyIceRef.current[ev.from_user_id] || [];
-        list.push(ev.candidate);
-        earlyIceRef.current[ev.from_user_id] = list;
-      } else if (ev.type === 'call:offer' && ev.from_user && !callSessionRef.current) {
-        setCallSession({
-          direction: 'incoming',
-          peer: ev.from_user,
-          video: Boolean(ev.video),
-          offer: ev.offer,
-        });
+        if (list.length < 30) {
+          list.push(ev.candidate);
+          earlyIceRef.current[ev.from_user_id] = list;
+        }
+      } else if ((ev.type === 'call:end' || ev.type === 'call:reject') && ev.from_user_id && !callSessionRef.current) {
+        delete earlyIceRef.current[ev.from_user_id];
+      } else if (ev.type === 'call:offer' && ev.from_user) {
+        const activeCall = callSessionRef.current;
+        if (!activeCall) {
+          setCallSession({
+            direction: 'incoming',
+            peer: ev.from_user,
+            video: Boolean(ev.video),
+            offer: ev.offer,
+          });
+        } else if (activeCall.peer.id === ev.from_user.id && activeCall.direction === 'outgoing') {
+          // Simultaneous call glare tie-breaker: smaller user.id accepts incoming offer
+          if (me.id < ev.from_user.id) {
+            setCallSession({
+              direction: 'incoming',
+              peer: ev.from_user,
+              video: Boolean(ev.video),
+              offer: ev.offer,
+            });
+          }
+        } else {
+          socket.send({
+            type: 'call:reject',
+            target_user_id: ev.from_user.id,
+            reason: 'busy',
+          });
+          showToast(`Пропущенный звонок: ${ev.from_user.display_name} (линия занята)`);
+        }
       } else if (ev.type === 'watch:start' && ev.chat_id) {
         setWatchInitialIdx(typeof ev.index === 'number' ? ev.index : 0);
         setWatchTogetherChatId(ev.chat_id);
@@ -413,6 +512,20 @@ export default function App() {
   const activeChat = useMemo(
     () => chats.find((c) => c.id === activeChatId) || null,
     [chats, activeChatId]
+  );
+
+  // Mark currently open chat as read whenever switching back from Social Mode to Chats
+  useEffect(() => {
+    if (activeTab === 'chats' && activeChat && activeChat.unread_count > 0) {
+      const cid = activeChat.id;
+      setChats((prev) => prev.map((c) => (c.id === cid ? { ...c, unread_count: 0 } : c)));
+      api(`/api/chats/${cid}/read`, { method: 'POST' }).catch(() => {});
+    }
+  }, [activeTab, activeChat?.id, activeChat?.unread_count]);
+
+  const groupInfoChat = useMemo(
+    () => chats.find((c) => c.id === groupInfoChatId) || null,
+    [chats, groupInfoChatId]
   );
 
   const ownedChannels = useMemo(
@@ -432,6 +545,36 @@ export default function App() {
     setChats([]);
     setActiveChatId(null);
     setMessagesByChat({});
+    setHasMoreByChat({});
+    setPosts([]);
+    setStoryGroups([]);
+    setNotes([]);
+    setUsers([]);
+    setOnlineUsers(new Set());
+    setTypingByChat({});
+    setActiveTab('chats');
+    setFeedMode('feed');
+    setFolder('all');
+    setChatSearch('');
+    setStoryViewerIdx(null);
+    setQuickCreateOpen(false);
+    setNewChatOpen(false);
+    setCloseFriendsOpen(false);
+    setCreatePostMode(null);
+    setCreateStoryOpen(false);
+    setNoteModalOpen(false);
+    setInspectNote(null);
+    setGroupInfoChatId(null);
+    setForwardMsg(null);
+    setCommentsPost(null);
+    setSharePost(null);
+    setLightboxPost(null);
+    setZoomImg(null);
+    setSecretViewUrl(null);
+    setCallSession(null);
+    setWatchTogetherChatId(null);
+    setEditProfileState(null);
+    earlyIceRef.current = {};
   };
 
   const openProfile = (uname: string) => {
@@ -454,18 +597,26 @@ export default function App() {
   };
 
   const handleBurnPhoto = async (msgId: number) => {
+    const cid = activeChatRef.current;
     try {
       const res = await api<{ media_url: string; burned: boolean }>(`/api/messages/${msgId}/burn`, {
         method: 'POST',
       });
       if (res.media_url) setSecretViewUrl(res.media_url);
-      if (activeChatId) {
+      if (cid) {
         setMessagesByChat((prev) => ({
           ...prev,
-          [activeChatId]: (prev[activeChatId] || []).map((m) =>
+          [cid]: (prev[cid] || []).map((m) =>
             m.id === msgId ? { ...m, is_burned: true, media_url: '' } : m
           ),
         }));
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === cid && c.last_message?.id === msgId
+              ? { ...c, last_message: { ...c.last_message, is_burned: true, media_url: '' } }
+              : c
+          )
+        );
       }
     } catch (err: any) {
       showToast(err.message);
@@ -474,17 +625,23 @@ export default function App() {
 
   const updatePostInState = (updated: Post) => {
     setPosts((prev) => prev.map((p) => (p.id === updated.id ? updated : p)));
-    if (lightboxPost?.id === updated.id) setLightboxPost(updated);
+    setLightboxPost((cur) => (cur?.id === updated.id ? updated : cur));
+    setCommentsPost((cur) => (cur?.id === updated.id ? updated : cur));
   };
 
   const deletePostInState = (postId: number) => {
     setPosts((prev) => prev.filter((p) => p.id !== postId));
-    if (lightboxPost?.id === postId) setLightboxPost(null);
+    setLightboxPost((cur) => (cur?.id === postId ? null : cur));
+    setCommentsPost((cur) => (cur?.id === postId ? null : cur));
+    setSharePost((cur) => (cur?.id === postId ? null : cur));
   };
 
   const updateFollowInPosts = (uid: number, following: boolean) => {
     setPosts((prev) =>
       prev.map((p) => (p.user_id === uid ? { ...p, author_following: following } : p))
+    );
+    setLightboxPost((cur) =>
+      cur && cur.user_id === uid ? { ...cur, author_following: following } : cur
     );
   };
 
@@ -494,6 +651,9 @@ export default function App() {
   };
 
   const handleStartWatchTogether = (chat: Chat) => {
+    if (!posts.length) {
+      return showToast('Пока нет Qukis для совместного просмотра');
+    }
     setWatchInitialIdx(0);
     setWatchTogetherChatId(chat.id);
     socket.send({ type: 'watch:start', chat_id: chat.id, index: 0 });
@@ -584,7 +744,7 @@ export default function App() {
               onBackMobile={() => setActiveChatId(null)}
               onRefreshChats={refreshChats}
               onOpenProfile={openProfile}
-              onOpenGroupInfo={(c) => setGroupInfoChat(c)}
+              onOpenGroupInfo={(c) => setGroupInfoChatId(c.id)}
               onOpenPostModal={(p) => setLightboxPost(p)}
               onForwardMessage={(m) => setForwardMsg(m)}
               onStartCall={(peer, video) => setCallSession({ direction: 'outgoing', peer, video })}
@@ -674,18 +834,21 @@ export default function App() {
             />
           )}
 
-          {/* 5-Button Morphed Social Dock: [1: Quki → Чаты] [2: Лента] [3: +] [4: Qukis] [5: Профиль] */}
-          <SocialDock
-            me={user}
-            activeTab={activeTab}
-            totalUnread={totalUnread}
-            onGoChats={() => setActiveTab('chats')}
-            onSelectTab={(t) => {
-              if (t === 'profile') setProfileUsername(user.username);
-              setActiveTab(t);
-            }}
-            onOpenCreate={() => setQuickCreateOpen(true)}
-          />
+          {/* Hide SocialDock when Qukis Comments drawer is open so dock never bleeds through */}
+          {!(activeTab === 'clips' && commentsPost) && (
+            <SocialDock
+              me={user}
+              activeTab={activeTab}
+              isOwnProfile={!profileUsername || profileUsername === user.username}
+              totalUnread={totalUnread}
+              onGoChats={() => setActiveTab('chats')}
+              onSelectTab={(t) => {
+                if (t === 'profile') setProfileUsername(user.username);
+                setActiveTab(t);
+              }}
+              onOpenCreate={() => setQuickCreateOpen(true)}
+            />
+          )}
         </div>
       )}
 
@@ -705,8 +868,11 @@ export default function App() {
 
       {callSession && (
         <CallOverlay
+          key={`${callSession.peer.id}-${callSession.direction}-${callSession.video ? 'v' : 'a'}`}
           session={callSession}
-          initialIce={earlyIceRef.current[callSession.peer.id] || []}
+          initialIce={
+            callSession.direction === 'incoming' ? earlyIceRef.current[callSession.peer.id] || [] : []
+          }
           onClose={() => {
             delete earlyIceRef.current[callSession.peer.id];
             setCallSession(null);
@@ -765,7 +931,7 @@ export default function App() {
         <GroupInfoModal
           me={user}
           chat={groupInfoChat}
-          onClose={() => setGroupInfoChat(null)}
+          onClose={() => setGroupInfoChatId(null)}
           onOpenProfile={openProfile}
           onRefreshChats={refreshChats}
           onToast={showToast}
@@ -826,31 +992,6 @@ export default function App() {
         />
       )}
 
-      {commentsPost && (
-        <CommentsModal
-          post={commentsPost}
-          drawer={activeTab === 'clips'}
-          onClose={() => setCommentsPost(null)}
-          onCountChange={(count) => updatePostInState({ ...commentsPost, comments_count: count })}
-          onOpenProfile={(uname) => {
-            setCommentsPost(null);
-            setLightboxPost(null);
-            openProfile(uname);
-          }}
-          onToast={showToast}
-        />
-      )}
-
-      {sharePost && (
-        <SharePostModal
-          post={sharePost}
-          chats={chats}
-          onClose={() => setSharePost(null)}
-          onSent={(chatTitle) => showToast(`Отправлено в «${chatTitle}»`)}
-          onToast={showToast}
-        />
-      )}
-
       {lightboxPost && (
         <ModalShell
           title={`@${lightboxPost.author.username}`}
@@ -858,6 +999,7 @@ export default function App() {
           maxWidth="max-w-[500px]"
         >
           <MinimalPostItem
+            key={lightboxPost.id}
             me={user}
             post={lightboxPost}
             compact
@@ -878,12 +1020,53 @@ export default function App() {
         </ModalShell>
       )}
 
+      {commentsPost && (
+        <CommentsModal
+          post={commentsPost}
+          drawer={activeTab === 'clips'}
+          onClose={() => setCommentsPost(null)}
+          onCountChange={(count) => {
+            const targetId = commentsPost.id;
+            setPosts((prev) =>
+              prev.map((p) => (p.id === targetId ? { ...p, comments_count: count } : p))
+            );
+            setLightboxPost((cur) =>
+              cur?.id === targetId ? { ...cur, comments_count: count } : cur
+            );
+            setCommentsPost((cur) =>
+              cur?.id === targetId ? { ...cur, comments_count: count } : cur
+            );
+          }}
+          onOpenProfile={(uname) => {
+            setCommentsPost(null);
+            setLightboxPost(null);
+            openProfile(uname);
+          }}
+          onToast={showToast}
+        />
+      )}
+
+      {sharePost && (
+        <SharePostModal
+          post={sharePost}
+          chats={chats}
+          onClose={() => setSharePost(null)}
+          onSent={(chatTitle) => showToast(`Отправлено в «${chatTitle}»`)}
+          onToast={showToast}
+        />
+      )}
+
       {editProfileState && (
         <EditProfileModal
           profile={editProfileState.profile}
           onClose={() => setEditProfileState(null)}
           onSaved={(updatedUser) => {
             setUser(updatedUser);
+            refreshChats();
+            refreshPosts();
+            refreshStories();
+            refreshNotes();
+            refreshUsers();
             editProfileState.onDone();
           }}
           onToast={showToast}
@@ -917,7 +1100,11 @@ export default function App() {
 const ToastStack: React.FC<{ toasts: Array<{ id: number; text: string }> }> = ({ toasts }) => {
   if (!toasts.length) return null;
   return (
-    <div className="fixed top-3 left-1/2 -translate-x-1/2 z-[80] flex flex-col items-center gap-2 pointer-events-none px-4 w-full max-w-[380px]">
+    <div
+      role="status"
+      aria-live="polite"
+      className="fixed top-[calc(12px+env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[80] flex flex-col items-center gap-2 pointer-events-none px-4 w-full max-w-[380px]"
+    >
       {toasts.map((t) => (
         <div
           key={t.id}

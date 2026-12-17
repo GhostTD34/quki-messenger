@@ -19,6 +19,9 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (loading) return;
+    if (!username.trim()) return onToast('Введите логин');
+    if (mode === 'register' && !displayName.trim()) return onToast('Введите имя');
     setLoading(true);
     try {
       const path = mode === 'register' ? '/api/auth/register' : '/api/auth/login';

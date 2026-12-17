@@ -32,22 +32,26 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const pointerDownAt = useRef<number>(0);
+  const viewedIdsRef = useRef<Set<number>>(new Set());
+  const advancedForStepRef = useRef<string>('');
 
   const group = groups[gIdx];
   const story = group?.stories[sIdx];
+  const stepKey = `${gIdx}:${sIdx}:${story?.id ?? 0}`;
 
   useEffect(() => {
-    if (!story) return;
-    if (!story.viewed) {
-      api(`/api/stories/${story.id}/view`, { method: 'POST' }).catch(() => {});
-    }
-  }, [story?.id]);
+    if (!story || story.viewed || viewedIdsRef.current.has(story.id)) return;
+    viewedIdsRef.current.add(story.id);
+    api(`/api/stories/${story.id}/view`, { method: 'POST' }).catch(() => {});
+  }, [story?.id, story?.viewed]);
 
   useEffect(() => {
     setProgress(0);
+    advancedForStepRef.current = '';
   }, [gIdx, sIdx]);
 
   const goNext = useCallback(() => {
+    setProgress(0);
     const g = groups[gIdx];
     if (!g) return onClose();
     if (sIdx + 1 < g.stories.length) {
@@ -61,22 +65,31 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
   }, [groups, gIdx, sIdx, onClose]);
 
   const goPrev = useCallback(() => {
+    setProgress(0);
     if (sIdx > 0) {
       setSIdx((s) => s - 1);
     } else if (gIdx > 0) {
+      const prevLen = groups[gIdx - 1]?.stories?.length || 1;
       setGIdx((gI) => gI - 1);
-      setSIdx(groups[gIdx - 1].stories.length - 1);
-    } else {
-      setProgress(0);
+      setSIdx(Math.max(0, prevLen - 1));
     }
   }, [groups, gIdx, sIdx]);
 
-  // Pause/play video story when paused changes
+  // Pause/play video story (gracefully fallback to muted if browser blocks unmuted autoplay)
   useEffect(() => {
     const vid = videoRef.current;
     if (!vid || story?.media_type !== 'video') return;
-    if (paused) vid.pause();
-    else vid.play().catch(() => {});
+    if (paused) {
+      vid.pause();
+    } else {
+      vid.play().catch(() => {
+        if (!vid.muted) {
+          vid.muted = true;
+          setMuted(true);
+          vid.play().catch(() => {});
+        }
+      });
+    }
   }, [paused, story?.id, story?.media_type]);
 
   // Keyboard navigation
@@ -91,17 +104,7 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
       else if (e.key === 'ArrowLeft') goPrev();
     };
     window.addEventListener('keydown', onKey);
-    const handleDeleteStory = async () => {
-    try {
-      await api(`/api/stories/${story.id}`, { method: 'DELETE' });
-      onToast('Сторис удалена');
-      onClose();
-    } catch (err: any) {
-      onToast(err.message);
-    }
-  };
-
-  return () => window.removeEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
   }, [goNext, goPrev, onClose]);
 
   // Image story progress timer (videos drive progress via onTimeUpdate)
@@ -110,25 +113,20 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
     const id = window.setInterval(() => {
       setProgress((p) => Math.min(100, p + 1.8));
     }, 80);
-    const handleDeleteStory = async () => {
-    try {
-      await api(`/api/stories/${story.id}`, { method: 'DELETE' });
-      onToast('Сторис удалена');
-      onClose();
-    } catch (err: any) {
-      onToast(err.message);
-    }
-  };
-
-  return () => window.clearInterval(id);
+    return () => window.clearInterval(id);
   }, [paused, story?.id, story?.media_type]);
 
-  // Advance safely outside state updater (StrictMode-safe!)
+  // Advance safely at most once per step (no double-skipping stories!)
   useEffect(() => {
-    if (progress >= 100 && story?.media_type !== 'video') {
+    if (
+      progress >= 100 &&
+      story?.media_type !== 'video' &&
+      advancedForStepRef.current !== stepKey
+    ) {
+      advancedForStepRef.current = stepKey;
       goNext();
     }
-  }, [progress, goNext, story?.media_type]);
+  }, [progress, goNext, story?.media_type, stepKey]);
 
   if (!group || !story) return null;
   const isMine = group.user.id === me.id;
@@ -145,10 +143,9 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
     }
   };
 
-  // Only navigate on quick tap (< 220ms), never after hold-to-pause!
-  const handleZoneClick = (dir: 'prev' | 'next') => {
-    const heldMs = Date.now() - pointerDownAt.current;
-    if (heldMs > 220) return;
+  // Only suppress after hold-to-pause on pointer clicks (detail !== 0); keyboard Enter/Space always works
+  const handleZoneClick = (dir: 'prev' | 'next', e: React.MouseEvent<HTMLButtonElement>) => {
+    if (e.detail !== 0 && Date.now() - pointerDownAt.current > 220) return;
     if (dir === 'prev') goPrev();
     else goNext();
   };
@@ -184,6 +181,7 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
       <div className="relative w-full h-full sm:max-w-[395px] sm:h-[min(88dvh,720px)] sm:rounded-3xl overflow-hidden bg-[#111] flex flex-col shadow-2xl sm:border sm:border-white/15">
         {story.media_type === 'video' ? (
           <video
+            key={story.id}
             ref={videoRef}
             src={story.media_url}
             autoPlay
@@ -279,13 +277,13 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
             type="button"
             aria-label="Предыдущая сторис"
             className="w-1/3 h-full cursor-pointer focus:outline-none"
-            onClick={() => handleZoneClick('prev')}
+            onClick={(e) => handleZoneClick('prev', e)}
           />
           <button
             type="button"
             aria-label="Следующая сторис"
             className="w-2/3 h-full cursor-pointer focus:outline-none"
-            onClick={() => handleZoneClick('next')}
+            onClick={(e) => handleZoneClick('next', e)}
           />
         </div>
 
@@ -340,7 +338,7 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
             </>
           ) : (
             <div className="text-center text-[12px] text-white/75">
-              Просмотров: {story.views_count || 1}
+              Просмотров: {story.views_count ?? 0}
             </div>
           )}
         </div>

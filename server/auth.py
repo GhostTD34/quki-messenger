@@ -5,15 +5,43 @@ import json
 import os
 import secrets
 import time
+from pathlib import Path
 from typing import Optional
 
-SECRET_KEY = os.environ.get("QUKI_SECRET", "quki-local-super-secret-key-2026").encode("utf-8")
+_ROOT_DIR = Path(__file__).resolve().parent.parent
+_DATA_DIR = Path(os.environ.get("QUKI_DATA_DIR", str(_ROOT_DIR / "data")))
+
+
+def _load_secret_key() -> bytes:
+    env_secret = (os.environ.get("QUKI_SECRET") or "").strip()
+    if len(env_secret) >= 16:
+        return env_secret.encode("utf-8")
+    _DATA_DIR.mkdir(parents=True, exist_ok=True)
+    key_file = _DATA_DIR / ".quki_secret"
+    if key_file.exists():
+        raw = key_file.read_text(encoding="utf-8").strip()
+        if len(raw) >= 32:
+            return raw.encode("utf-8")
+    generated = secrets.token_urlsafe(48)
+    try:
+        key_file.write_text(generated, encoding="utf-8")
+        os.chmod(key_file, 0o600)
+    except Exception:
+        pass
+    return generated.encode("utf-8")
+
+
+SECRET_KEY = _load_secret_key()
 TOKEN_TTL_SECONDS = 60 * 60 * 24 * 30  # 30 days
+_DUMMY_HASH = (
+    "00112233445566778899aabbccddeeff:"
+    "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff"
+)
 
 
 def hash_password(password: str) -> str:
     salt = secrets.token_bytes(16)
-    dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+    dk = hashlib.scrypt(password[:128].encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
     return f"{salt.hex()}:{dk.hex()}"
 
 
@@ -22,10 +50,15 @@ def verify_password(password: str, stored: str) -> bool:
         salt_hex, hash_hex = stored.split(":", 1)
         salt = bytes.fromhex(salt_hex)
         expected = bytes.fromhex(hash_hex)
-        dk = hashlib.scrypt(password.encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
+        dk = hashlib.scrypt(password[:128].encode("utf-8"), salt=salt, n=16384, r=8, p=1, dklen=32)
         return hmac.compare_digest(dk, expected)
     except Exception:
         return False
+
+
+def dummy_verify_password(password: str) -> None:
+    """Run constant-cost scrypt when username does not exist to prevent timing enumeration."""
+    verify_password(password, _DUMMY_HASH)
 
 
 def create_token(user_id: int, username: str) -> str:

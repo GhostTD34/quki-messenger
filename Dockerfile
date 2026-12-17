@@ -23,8 +23,12 @@ COPY web/manifest.json ./web/manifest.json
 COPY web/assets/ ./web/assets/
 COPY --from=frontend-builder /app/client/dist ./client/dist
 
-RUN mkdir -p /app/data /app/uploads/avatars /app/uploads/posts /app/uploads/stories /app/uploads/chat
+RUN mkdir -p /app/data /app/uploads/avatars /app/uploads/posts /app/uploads/stories /app/uploads/chat \
+    && adduser --disabled-password --gecos "" quki \
+    && chown -R quki:quki /app
+
+USER quki
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn server.main:app --host 0.0.0.0 --port ${PORT:-8000}"]
+CMD ["sh", "-c", "uvicorn server.main:app --host 0.0.0.0 --port ${PORT:-8000} --ws-max-size 262144 --proxy-headers --forwarded-allow-ips='*'"]

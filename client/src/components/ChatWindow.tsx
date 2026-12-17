@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -30,7 +30,7 @@ import {
   X,
 } from 'lucide-react';
 import { api, socket } from '../lib/api';
-import { formatDateDivider, formatRelative, formatTime, messagePreview } from '../lib/format';
+import { formatDateDivider, formatRelative, formatTime, messagePreview, ruPlural } from '../lib/format';
 import type { Chat, Message, Post, User } from '../types';
 import { QukiLogo } from './QukiLogo';
 
@@ -89,6 +89,7 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
   duration,
   isOut,
 }) => {
+  const voiceId = useId();
   const audioRef = useRef<HTMLAudioElement>(null);
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
@@ -97,14 +98,14 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
   useEffect(() => {
     const onOther = (e: Event) => {
       const detail = (e as CustomEvent<string>).detail;
-      if (detail !== url && audioRef.current && !audioRef.current.paused) {
+      if (detail !== voiceId && audioRef.current && !audioRef.current.paused) {
         audioRef.current.pause();
         setPlaying(false);
       }
     };
     window.addEventListener('quki:voice-play', onOther);
     return () => window.removeEventListener('quki:voice-play', onOther);
-  }, [url]);
+  }, [voiceId]);
 
   const toggle = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -114,7 +115,7 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
       a.pause();
       setPlaying(false);
     } else {
-      window.dispatchEvent(new CustomEvent('quki:voice-play', { detail: url }));
+      window.dispatchEvent(new CustomEvent('quki:voice-play', { detail: voiceId }));
       a.muted = false;
       a.play()
         .then(() => setPlaying(true))
@@ -128,7 +129,7 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
   const seek = (e: React.MouseEvent<HTMLDivElement>) => {
     e.stopPropagation();
     const a = audioRef.current;
-    if (!a || !a.duration) return;
+    if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
     a.currentTime = ratio * a.duration;
@@ -148,7 +149,7 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
         playsInline
         onTimeUpdate={() => {
           const a = audioRef.current;
-          if (!a || !a.duration) return;
+          if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
           setCurTime(a.currentTime);
           setProgress((a.currentTime / a.duration) * 100);
         }}
@@ -162,9 +163,8 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
         type="button"
         onClick={toggle}
         aria-label={playing ? 'Пауза' : 'Воспроизвести голосовое'}
-        style={isOut ? { backgroundColor: 'var(--tg-quote-out-border)' } : undefined}
         className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 text-white ${
-          isOut ? '' : 'bg-tg-accent'
+          isOut ? 'bg-tg-accent dark:bg-white/25' : 'bg-tg-accent'
         }`}
       >
         {playing ? (
@@ -222,15 +222,52 @@ const VideoCircleBubble: React.FC<{
   isOut: boolean;
   isRead: boolean;
 }> = ({ url, duration, createdAt, isOut, isRead }) => {
+  const circleId = useId();
+  const wrapRef = useRef<HTMLDivElement>(null);
   const vidRef = useRef<HTMLVideoElement>(null);
   const [muted, setMuted] = useState(true);
   const [progress, setProgress] = useState(0);
+
+  useEffect(() => {
+    const onOther = (e: Event) => {
+      const detail = (e as CustomEvent<string>).detail;
+      if (detail !== circleId && vidRef.current && !vidRef.current.muted) {
+        vidRef.current.muted = true;
+        setMuted(true);
+      }
+    };
+    window.addEventListener('quki:voice-play', onOther);
+    return () => window.removeEventListener('quki:voice-play', onOther);
+  }, [circleId]);
+
+  useEffect(() => {
+    const el = wrapRef.current;
+    const vid = vidRef.current;
+    if (!el || !vid || typeof IntersectionObserver === 'undefined') return;
+    const io = new IntersectionObserver(
+      ([entry]) => {
+        if (entry.isIntersecting) {
+          vid.play().catch(() => {});
+        } else {
+          vid.pause();
+          if (!vid.muted) {
+            vid.muted = true;
+            setMuted(true);
+          }
+        }
+      },
+      { threshold: 0.25 }
+    );
+    io.observe(el);
+    return () => io.disconnect();
+  }, []);
 
   const toggleSound = (e: React.MouseEvent) => {
     e.stopPropagation();
     const v = vidRef.current;
     if (!v) return;
     if (muted) {
+      window.dispatchEvent(new CustomEvent('quki:voice-play', { detail: circleId }));
       v.muted = false;
       v.currentTime = 0;
       v.play().catch(() => {});
@@ -243,9 +280,11 @@ const VideoCircleBubble: React.FC<{
 
   const radius = 102;
   const circ = 2 * Math.PI * radius;
+  const safeDur = Math.max(1, duration || 5);
+  const durFmt = `${Math.floor(safeDur / 60)}:${String(safeDur % 60).padStart(2, '0')}`;
 
   return (
-    <div className="relative w-[212px] h-[212px] cursor-pointer select-none" onClick={toggleSound}>
+    <div ref={wrapRef} className="relative w-[212px] h-[212px] cursor-pointer select-none" onClick={toggleSound}>
       <video
         ref={vidRef}
         src={url}
@@ -253,9 +292,12 @@ const VideoCircleBubble: React.FC<{
         loop
         muted={muted}
         playsInline
+        preload="metadata"
         onTimeUpdate={(e) => {
           const v = e.currentTarget;
-          if (v.duration) setProgress((v.currentTime / v.duration) * 100);
+          if (Number.isFinite(v.duration) && v.duration > 0) {
+            setProgress((v.currentTime / v.duration) * 100);
+          }
         }}
         className="w-full h-full rounded-full object-cover shadow-lg border-2 border-tg-border"
       />
@@ -278,13 +320,13 @@ const VideoCircleBubble: React.FC<{
       </svg>
 
       {/* Mute / Duration badge */}
-      <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-white text-[11px]">
+      <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full glass-dark-pill-flat text-white text-[11px]">
         {muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
-        <span>0:{String(duration || 5).padStart(2, '0')}</span>
+        <span>{durFmt}</span>
       </span>
 
       {/* Timestamp pill */}
-      <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-white text-[11px]">
+      <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full glass-dark-pill-flat text-white text-[11px]">
         {formatTime(createdAt)}
         {isOut &&
           (isRead ? (
@@ -347,8 +389,23 @@ export const ChatWindow: React.FC<Props> = ({
   const recStartRef = useRef<number>(0);
   const nearBottomRef = useRef(true);
   const prevChatIdRef = useRef<number | null>(null);
+  const prevLastMsgIdRef = useRef<number | null>(null);
+  const prevFirstMsgIdRef = useRef<number | null>(null);
+  const prevScrollHeightRef = useRef<number>(0);
+  const activeChatIdRef = useRef<number | null>(chat?.id ?? null);
+  activeChatIdRef.current = chat?.id ?? null;
+  const themeWrapRef = useRef<HTMLDivElement>(null);
+  const recStartingRef = useRef(false);
+  const recAutoStopRef = useRef<number | null>(null);
 
   const cleanupRecording = () => {
+    if (recAutoStopRef.current) {
+      window.clearTimeout(recAutoStopRef.current);
+      recAutoStopRef.current = null;
+    }
+    if (liveVideoPreviewRef.current) {
+      liveVideoPreviewRef.current.srcObject = null;
+    }
     if (recorderRef.current && recorderRef.current.state !== 'inactive') {
       recCanceledRef.current = true;
       try {
@@ -359,6 +416,7 @@ export const ChatWindow: React.FC<Props> = ({
       streamRef.current.getTracks().forEach((t) => t.stop());
       streamRef.current = null;
     }
+    recStartingRef.current = false;
     setRecordingMode('none');
   };
 
@@ -399,8 +457,17 @@ export const ChatWindow: React.FC<Props> = ({
         }
       }
     };
+    const onDown = (e: PointerEvent) => {
+      if (themeOpen && !themeWrapRef.current?.contains(e.target as Node)) {
+        setThemeOpen(false);
+      }
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown);
+    };
   }, [themeOpen, activeActionMsgId, searchOpen]);
 
   useEffect(() => {
@@ -422,15 +489,19 @@ export const ChatWindow: React.FC<Props> = ({
       setSearchResults(null);
       return;
     }
+    let cancelled = false;
     const t = window.setTimeout(async () => {
       try {
         const res = await api<{ messages: Message[] }>(
           `/api/chats/${chat.id}/messages?q=${encodeURIComponent(q)}`
         );
-        setSearchResults(res.messages || []);
+        if (!cancelled) setSearchResults(res.messages || []);
       } catch {}
     }, 220);
-    return () => window.clearTimeout(t);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(t);
+    };
   }, [searchQuery, searchOpen, chat?.id]);
 
   useEffect(() => {
@@ -438,12 +509,30 @@ export const ChatWindow: React.FC<Props> = ({
     if (!el || !chat || searchResults !== null) return;
     const switchedChat = prevChatIdRef.current !== chat.id;
     prevChatIdRef.current = chat.id;
+    if (switchedChat) nearBottomRef.current = true;
+    const firstId = messages[0]?.id ?? null;
     const last = messages[messages.length - 1];
-    if (switchedChat || nearBottomRef.current || last?.sender_id === me.id) {
+    const lastId = last?.id ?? null;
+
+    if (switchedChat) {
+      el.scrollTop = el.scrollHeight;
+      setShowScrollBtn(false);
+    } else if (
+      prevFirstMsgIdRef.current !== null &&
+      firstId !== null &&
+      firstId !== prevFirstMsgIdRef.current &&
+      prevScrollHeightRef.current > 0
+    ) {
+      const delta = el.scrollHeight - prevScrollHeightRef.current;
+      if (delta > 0) el.scrollTop += delta;
+    } else if (lastId !== prevLastMsgIdRef.current && (nearBottomRef.current || last?.sender_id === me.id)) {
       el.scrollTop = el.scrollHeight;
       setShowScrollBtn(false);
     }
-  }, [chat?.id, messages.length, me.id, searchResults]);
+    prevFirstMsgIdRef.current = firstId;
+    prevLastMsgIdRef.current = lastId;
+    prevScrollHeightRef.current = el.scrollHeight;
+  }, [chat?.id, messages, me.id, searchResults]);
 
   useEffect(() => {
     const ta = textareaRef.current;
@@ -485,9 +574,9 @@ export const ChatWindow: React.FC<Props> = ({
         : 'не в сети';
     }
   } else if (isChannel) {
-    subtitle = `${chat.members_count} подписчиков`;
+    subtitle = `${chat.members_count} ${ruPlural(chat.members_count, ['подписчик', 'подписчика', 'подписчиков'])}`;
   } else {
-    subtitle = `${chat.members_count} участников`;
+    subtitle = `${chat.members_count} ${ruPlural(chat.members_count, ['участник', 'участника', 'участников'])}`;
   }
 
   const handleScroll = () => {
@@ -579,51 +668,79 @@ export const ChatWindow: React.FC<Props> = ({
 
   const pickRecorderMime = (mode: 'voice' | 'video_note'): string => {
     if (typeof MediaRecorder === 'undefined' || !MediaRecorder.isTypeSupported) return '';
+    const isSafari = /Safari/i.test(navigator.userAgent) && !/Chrome|Chromium|Android/i.test(navigator.userAgent);
     const candidates =
       mode === 'video_note'
-        ? ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm']
-        : ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg'];
+        ? isSafari
+          ? ['video/mp4', 'video/webm;codecs=vp8,opus', 'video/webm']
+          : ['video/webm;codecs=vp8,opus', 'video/webm', 'video/mp4']
+        : isSafari
+          ? ['audio/mp4', 'audio/webm;codecs=opus', 'audio/webm']
+          : ['audio/webm;codecs=opus', 'audio/webm', 'audio/ogg;codecs=opus', 'audio/ogg', 'audio/mp4'];
     return candidates.find((c) => MediaRecorder.isTypeSupported(c)) || '';
   };
 
   const startRecording = async (mode: 'voice' | 'video_note') => {
     if (recordingMode !== 'none' && recorderRef.current) {
       recCanceledRef.current = false;
+      if (recAutoStopRef.current) {
+        window.clearTimeout(recAutoStopRef.current);
+        recAutoStopRef.current = null;
+      }
       try {
         recorderRef.current.stop();
       } catch {}
       setRecordingMode('none');
       return;
     }
+    if (recStartingRef.current) return;
     if (typeof MediaRecorder === 'undefined') {
       onToast('Ваш браузер не поддерживает запись аудио/видео');
       return;
     }
+    recStartingRef.current = true;
+    const targetChatId = chat.id;
+    let stream: MediaStream | null = null;
     try {
       const constraints: MediaStreamConstraints =
         mode === 'video_note'
           ? { audio: true, video: { width: { ideal: 360 }, height: { ideal: 360 }, facingMode: 'user' } }
           : { audio: { echoCancellation: true, noiseSuppression: true } };
-      const stream = await navigator.mediaDevices.getUserMedia(constraints);
+      stream = await navigator.mediaDevices.getUserMedia(constraints);
+      if (activeChatIdRef.current !== targetChatId) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       streamRef.current = stream;
-      chunksRef.current = [];
+      const chunks: Blob[] = [];
+      chunksRef.current = chunks;
       recStartRef.current = Date.now();
       recCanceledRef.current = false;
 
       const preferredMime = pickRecorderMime(mode);
-      const rec = preferredMime
-        ? new MediaRecorder(stream, { mimeType: preferredMime })
-        : new MediaRecorder(stream);
+      const recOpts: MediaRecorderOptions = {};
+      if (preferredMime) recOpts.mimeType = preferredMime;
+      if (mode === 'video_note') recOpts.videoBitsPerSecond = 650_000;
+      const rec = new MediaRecorder(stream, recOpts);
 
       rec.ondataavailable = (ev) => {
-        if (ev.data && ev.data.size > 0) chunksRef.current.push(ev.data);
+        if (ev.data && ev.data.size > 0) chunks.push(ev.data);
+      };
+      rec.onerror = () => {
+        cleanupRecording();
+        onToast('Ошибка записи медиа');
       };
       rec.onstop = async () => {
-        stream.getTracks().forEach((t) => t.stop());
-        streamRef.current = null;
+        if (recAutoStopRef.current) {
+          window.clearTimeout(recAutoStopRef.current);
+          recAutoStopRef.current = null;
+        }
+        stream?.getTracks().forEach((t) => t.stop());
+        if (streamRef.current === stream) streamRef.current = null;
+        if (liveVideoPreviewRef.current) liveVideoPreviewRef.current.srcObject = null;
         if (recCanceledRef.current) return;
         const actualMime = rec.mimeType || preferredMime || (mode === 'video_note' ? 'video/webm' : 'audio/webm');
-        const blob = new Blob(chunksRef.current, { type: actualMime });
+        const blob = new Blob(chunks, { type: actualMime });
         if (blob.size < 200) {
           onToast('Запись слишком короткая — удерживайте чуть дольше');
           return;
@@ -635,26 +752,54 @@ export const ChatWindow: React.FC<Props> = ({
           : actualMime.includes('ogg')
           ? '.ogg'
           : '.webm';
-        const dur = Math.max(1, Math.round((Date.now() - recStartRef.current) / 1000));
+        const dur = Math.min(60, Math.max(1, Math.round((Date.now() - recStartRef.current) / 1000)));
         const fd = new FormData();
         fd.append('file', blob, `${mode === 'video_note' ? 'circle' : 'voice'}_${Date.now()}${ext}`);
         fd.append('kind', mode);
         fd.append('duration_sec', String(dur));
         try {
-          await api(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
+          await api(`/api/chats/${targetChatId}/messages`, { method: 'POST', body: fd });
         } catch (err: any) {
           onToast(err.message);
         }
       };
+      stream.getTracks().forEach((t) => {
+        t.onended = () => {
+          if (recorderRef.current === rec && rec.state === 'recording') {
+            try {
+              rec.stop();
+            } catch {}
+            setRecordingMode('none');
+          }
+        };
+      });
       recorderRef.current = rec;
-      rec.start(250);
+      if ((preferredMime || rec.mimeType || '').includes('mp4')) {
+        rec.start();
+      } else {
+        rec.start(250);
+      }
       setRecordingMode(mode);
-    } catch (err: any) {
+      recAutoStopRef.current = window.setTimeout(() => {
+        if (recorderRef.current === rec && rec.state === 'recording') {
+          recCanceledRef.current = false;
+          try {
+            rec.stop();
+          } catch {}
+          setRecordingMode('none');
+          onToast('Достигнут лимит записи 60 сек — отправлено');
+        }
+      }, 60_000);
+    } catch {
+      stream?.getTracks().forEach((t) => t.stop());
+      streamRef.current = null;
       onToast(
         mode === 'video_note'
           ? 'Нет доступа к камере/микрофону (проверьте HTTPS и разрешения)'
           : 'Нет доступа к микрофону (проверьте разрешения браузера)'
       );
+    } finally {
+      recStartingRef.current = false;
     }
   };
 
@@ -688,14 +833,22 @@ export const ChatWindow: React.FC<Props> = ({
   };
 
   const togglePinChat = async () => {
-    await api(`/api/chats/${chat.id}`, { method: 'PATCH', json: { pinned: !chat.pinned } });
-    onRefreshChats();
+    try {
+      await api(`/api/chats/${chat.id}`, { method: 'PATCH', json: { pinned: !chat.pinned } });
+      onRefreshChats();
+    } catch (err: any) {
+      onToast(err.message || 'Не удалось обновить закрепление');
+    }
   };
 
   const changeTheme = async (theme: Chat['theme']) => {
     setThemeOpen(false);
-    await api(`/api/chats/${chat.id}`, { method: 'PATCH', json: { theme } });
-    onRefreshChats();
+    try {
+      await api(`/api/chats/${chat.id}`, { method: 'PATCH', json: { theme } });
+      onRefreshChats();
+    } catch (err: any) {
+      onToast(err.message || 'Не удалось сменить тему');
+    }
   };
 
   const isCustomAvatar =
@@ -709,7 +862,8 @@ export const ChatWindow: React.FC<Props> = ({
       onClick={() => activeActionMsgId !== null && setActiveActionMsgId(null)}
     >
       {/* Liquid Glass Top Header */}
-      <header className="h-[56px] px-3 sm:px-4 glass-bar border-b flex items-center justify-between gap-2 shrink-0 z-10">
+      <header className="pt-[env(safe-area-inset-top)] px-3 sm:px-4 glass-bar border-b shrink-0 z-10">
+        <div className="h-[56px] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -756,7 +910,7 @@ export const ChatWindow: React.FC<Props> = ({
           </button>
         </div>
 
-        <div className="flex items-center gap-0.5 sm:gap-1 relative shrink-0">
+        <div ref={themeWrapRef} className="flex items-center gap-0.5 sm:gap-1 relative shrink-0">
           {/* WebRTC Call buttons (DM only) */}
           {chat.type === 'dm' && chat.other_user && (
             <>
@@ -828,14 +982,12 @@ export const ChatWindow: React.FC<Props> = ({
             onClick={() => setThemeOpen((v) => !v)}
             aria-label="Цвет сообщений"
             title="Цвет сообщений"
-            className="hidden sm:flex w-9 h-9 rounded-full items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
+            className="flex w-8 h-8 sm:w-9 sm:h-9 rounded-full items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
           >
             <Palette className="w-[17px] h-[17px]" />
           </button>
 
           {themeOpen && (
-            <>
-              <div className="fixed inset-0 z-20" onClick={() => setThemeOpen(false)} />
               <div className="absolute right-0 top-12 glass-popover rounded-2xl p-2 flex items-center gap-2 z-30">
                 {CHAT_THEMES.map((t) => (
                   <button
@@ -853,8 +1005,8 @@ export const ChatWindow: React.FC<Props> = ({
                   />
                 ))}
               </div>
-            </>
           )}
+        </div>
         </div>
       </header>
 
@@ -907,15 +1059,17 @@ export const ChatWindow: React.FC<Props> = ({
               </div>
             </div>
           </button>
-          <button
-            type="button"
-            onClick={() => pinMessage(null)}
-            aria-label="Открепить сообщение"
-            title="Открепить"
-            className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
-          >
-            <X className="w-3.5 h-3.5" />
-          </button>
+          {canSend && (
+            <button
+              type="button"
+              onClick={() => pinMessage(null)}
+              aria-label="Открепить сообщение"
+              title="Открепить"
+              className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          )}
         </div>
       )}
 
@@ -932,7 +1086,7 @@ export const ChatWindow: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onLoadOlder}
-                className="px-3.5 py-1 rounded-full glass-pill text-[12px] text-tg-muted hover:text-tg-text transition"
+                className="px-3.5 py-1 rounded-full glass-card text-[12px] text-tg-muted hover:text-tg-text transition"
               >
                 Загрузить ранние сообщения
               </button>
@@ -941,7 +1095,7 @@ export const ChatWindow: React.FC<Props> = ({
 
           {displayedMessages.length === 0 ? (
             <div className="my-20 text-center">
-              <span className="inline-block px-4 py-1.5 rounded-full glass-pill text-[13px] text-tg-muted">
+              <span className="inline-block px-4 py-1.5 rounded-full glass-card text-[13px] text-tg-muted">
                 {searchResults !== null ? 'Совпадений не найдено' : 'Сообщений пока нет'}
               </span>
             </div>
@@ -995,7 +1149,7 @@ export const ChatWindow: React.FC<Props> = ({
                 <React.Fragment key={m.id}>
                   {showDate && (
                     <div className="flex justify-center my-3">
-                      <span className="px-3 py-0.5 rounded-full glass-dark-pill text-[12px] font-medium text-white/95">
+                      <span className="px-3 py-0.5 rounded-full glass-dark-pill-flat text-[12px] font-medium text-white/95">
                         {curDate}
                       </span>
                     </div>
@@ -1057,101 +1211,101 @@ export const ChatWindow: React.FC<Props> = ({
                             : 'glass-bubble-in text-tg-text'
                         }`}
                       >
-                        {/* Floating Liquid Glass Action Pill (Reply, Edit, Forward, Pin, Delete, Reactions) */}
-                        <div
-                          onClick={(e) => e.stopPropagation()}
-                          className={`absolute ${pillPosition} ${
-                            isOut ? 'right-0' : 'left-0'
-                          } z-20 flex items-center gap-0.5 glass-popover rounded-full px-1.5 py-1 transition-opacity ${
-                            isActionOpen
-                              ? 'visible opacity-100 pointer-events-auto'
-                              : 'invisible opacity-0 pointer-events-none group-hover:visible group-hover:opacity-100 group-hover:pointer-events-auto'
-                          }`}
-                        >
-                          {!isChannel && (
-                            <button
-                              type="button"
-                              title="Ответить"
-                              aria-label="Ответить"
-                              onClick={() => {
-                                setEditingMsg(null);
-                                setReplyTo(m);
-                                setActiveActionMsgId(null);
-                                textareaRef.current?.focus();
-                              }}
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
-                            >
-                              <Reply className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          {m.kind !== 'secret_image' && (
-                            <button
-                              type="button"
-                              title="Переслать"
-                              aria-label="Переслать"
-                              onClick={() => {
-                                setActiveActionMsgId(null);
-                                onForwardMessage(m);
-                              }}
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
-                            >
-                              <Forward className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
-                          <button
-                            type="button"
-                            title="Закрепить"
-                            aria-label="Закрепить"
-                            onClick={() => pinMessage(m.id)}
-                            className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+                        {/* Floating Liquid Glass Action Pill (mounted on demand for 60fps scroll) */}
+                        {isActionOpen && (
+                          <div
+                            onClick={(e) => e.stopPropagation()}
+                            className={`absolute ${pillPosition} ${
+                              isOut ? 'right-0' : 'left-0'
+                            } z-20 flex items-center gap-0.5 glass-popover rounded-full px-1.5 py-1`}
                           >
-                            <Pin className="w-3.5 h-3.5" />
-                          </button>
+                            {canSend && (
+                              <button
+                                type="button"
+                                title="Ответить"
+                                aria-label="Ответить"
+                                onClick={() => {
+                                  setEditingMsg(null);
+                                  setReplyTo(m);
+                                  setActiveActionMsgId(null);
+                                  textareaRef.current?.focus();
+                                }}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+                              >
+                                <Reply className="w-3.5 h-3.5" />
+                              </button>
+                            )}
 
-                          {isOwn && m.kind === 'text' && (
-                            <button
-                              type="button"
-                              title="Редактировать"
-                              aria-label="Редактировать"
-                              onClick={() => {
-                                setReplyTo(null);
-                                setEditingMsg(m);
-                                setText(m.text);
-                                setActiveActionMsgId(null);
-                                textareaRef.current?.focus();
-                              }}
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
-                            >
-                              <Pencil className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                            {m.kind !== 'secret_image' && (
+                              <button
+                                type="button"
+                                title="Переслать"
+                                aria-label="Переслать"
+                                onClick={() => {
+                                  setActiveActionMsgId(null);
+                                  onForwardMessage(m);
+                                }}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+                              >
+                                <Forward className="w-3.5 h-3.5" />
+                              </button>
+                            )}
 
-                          {(isOwn || ['owner', 'admin'].includes(chat.role)) && (
-                            <button
-                              type="button"
-                              title="Удалить"
-                              aria-label="Удалить"
-                              onClick={() => deleteMsg(m.id)}
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-rose-500 hover:bg-tg-hover"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                            {canSend && (
+                              <button
+                                type="button"
+                                title="Закрепить"
+                                aria-label="Закрепить"
+                                onClick={() => pinMessage(m.id)}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+                              >
+                                <Pin className="w-3.5 h-3.5" />
+                              </button>
+                            )}
 
-                          <span className="w-px h-4 bg-tg-border mx-0.5" />
-                          {QUICK_REACTIONS.map((em) => (
-                            <button
-                              key={em}
-                              type="button"
-                              onClick={() => react(m.id, em)}
-                              className="w-7 h-7 rounded-full flex items-center justify-center text-[14px] hover:bg-tg-hover hover:scale-110 transition-transform"
-                            >
-                              {em}
-                            </button>
-                          ))}
-                        </div>
+                            {isOwn && m.kind === 'text' && (
+                              <button
+                                type="button"
+                                title="Редактировать"
+                                aria-label="Редактировать"
+                                onClick={() => {
+                                  setReplyTo(null);
+                                  setEditingMsg(m);
+                                  setText(m.text);
+                                  setActiveActionMsgId(null);
+                                  textareaRef.current?.focus();
+                                }}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+                              >
+                                <Pencil className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
+                            {(isOwn || ['owner', 'admin'].includes(chat.role)) && (
+                              <button
+                                type="button"
+                                title="Удалить"
+                                aria-label="Удалить"
+                                onClick={() => deleteMsg(m.id)}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-rose-500 hover:bg-tg-hover"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
+                            <span className="w-px h-4 bg-tg-border mx-0.5" />
+                            {QUICK_REACTIONS.map((em) => (
+                              <button
+                                key={em}
+                                type="button"
+                                onClick={() => react(m.id, em)}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-[14px] hover:bg-tg-hover hover:scale-110 transition-transform"
+                              >
+                                {em}
+                              </button>
+                            ))}
+                          </div>
+                        )}
 
                         {isChannel && (
                           <div className="text-[12.5px] font-semibold text-tg-accent mb-1">
@@ -1217,11 +1371,21 @@ export const ChatWindow: React.FC<Props> = ({
                             }}
                             className="flex items-center gap-2.5 rounded-lg p-1.5 pr-3 mb-1.5 text-left w-full hover:opacity-90 transition-opacity"
                           >
-                            <img
-                              src={m.story_preview.media_url}
-                              alt=""
-                              className="w-9 h-12 rounded object-cover shrink-0"
-                            />
+                            {m.story_preview.media_type === 'video' ? (
+                              <video
+                                src={m.story_preview.media_url}
+                                muted
+                                playsInline
+                                preload="metadata"
+                                className="w-9 h-12 rounded object-cover shrink-0 bg-black"
+                              />
+                            ) : (
+                              <img
+                                src={m.story_preview.media_url}
+                                alt=""
+                                className="w-9 h-12 rounded object-cover shrink-0"
+                              />
+                            )}
                             <div className="min-w-0 flex-1">
                               <div className="text-[11px] opacity-75 truncate">
                                 Ответ на сторис · {m.story_preview.display_name}
@@ -1261,12 +1425,22 @@ export const ChatWindow: React.FC<Props> = ({
                                 <BadgeCheck className="w-3.5 h-3.5 text-tg-accent shrink-0" />
                               )}
                             </div>
-                            <img
-                              src={m.shared_post.media_url}
-                              alt=""
-                              onLoad={handleImageDecoded}
-                              className="w-full aspect-square object-cover"
-                            />
+                            {m.shared_post.media_type === 'video' ? (
+                              <video
+                                src={m.shared_post.media_url}
+                                muted
+                                playsInline
+                                preload="metadata"
+                                className="w-full aspect-square object-cover bg-black"
+                              />
+                            ) : (
+                              <img
+                                src={m.shared_post.media_url}
+                                alt=""
+                                onLoad={handleImageDecoded}
+                                className="w-full aspect-square object-cover"
+                              />
+                            )}
                             {m.shared_post.caption && (
                               <div className="px-2.5 py-2 text-[12px] opacity-90 line-clamp-2">
                                 {m.shared_post.caption}
@@ -1325,7 +1499,7 @@ export const ChatWindow: React.FC<Props> = ({
                               className="w-full rounded-[12px] max-h-[360px] object-cover cursor-pointer"
                             />
                             {isPureVisual && (
-                              <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/55 backdrop-blur-sm text-white text-[11px] select-none">
+                              <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full glass-dark-pill-flat text-white text-[11px] select-none">
                                 {isChannel && (
                                   <span className="inline-flex items-center gap-0.5 mr-1">
                                     <Eye className="w-3 h-3" /> {chat.members_count}
@@ -1353,7 +1527,7 @@ export const ChatWindow: React.FC<Props> = ({
                               className="w-full rounded-[12px] max-h-[340px]"
                             />
                             {isPureVisual && (
-                              <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-white text-[11px] select-none pointer-events-none">
+                              <span className="absolute top-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full glass-dark-pill-flat text-white text-[11px] select-none pointer-events-none">
                                 {formatTime(m.created_at)}
                                 {isOut &&
                                   (m.is_read ? (
@@ -1469,7 +1643,7 @@ export const ChatWindow: React.FC<Props> = ({
             />
             <span className="absolute top-3 left-1/2 -translate-x-1/2 px-2.5 py-0.5 rounded-full bg-rose-600 text-white text-[12px] font-medium flex items-center gap-1.5">
               <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-              0:{String(recElapsed).padStart(2, '0')}
+              {Math.floor(recElapsed / 60)}:{String(recElapsed % 60).padStart(2, '0')}
             </span>
           </div>
           <div className="flex items-center gap-3">
@@ -1497,7 +1671,7 @@ export const ChatWindow: React.FC<Props> = ({
           type="button"
           onClick={scrollToBottom}
           aria-label="Вниз к новым сообщениям"
-          className="absolute right-5 bottom-20 z-20 w-10 h-10 rounded-full glass-popover flex items-center justify-center text-tg-muted hover:text-tg-text transition"
+          className="absolute right-5 bottom-[calc(84px+env(safe-area-inset-bottom))] z-20 w-10 h-10 rounded-full glass-popover flex items-center justify-center text-tg-muted hover:text-tg-text transition"
         >
           <ArrowDown className="w-5 h-5" />
         </button>

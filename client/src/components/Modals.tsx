@@ -24,6 +24,7 @@ interface ModalShellProps {
   children: React.ReactNode;
   maxWidth?: string;
   drawer?: boolean;
+  zIndex?: string;
 }
 
 export const ModalShell: React.FC<ModalShellProps> = ({
@@ -32,6 +33,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   children,
   maxWidth = 'max-w-[440px]',
   drawer = false,
+  zIndex = 'z-50',
 }) => {
   const modalId = useId();
   const closeRef = useRef(onClose);
@@ -61,7 +63,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className={`fixed inset-0 z-50 flex justify-center ${
+      className={`fixed inset-0 ${zIndex} flex justify-center ${
         drawer
           ? 'bg-black/30 backdrop-blur-sm items-end p-0 sm:px-4'
           : 'bg-black/55 backdrop-blur-md items-end sm:items-center p-0 sm:p-4'
@@ -70,7 +72,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
     >
       <div
         className={`w-full ${maxWidth} ${
-          drawer ? 'max-h-[58dvh] rounded-t-3xl' : 'max-h-[90dvh] rounded-t-3xl sm:rounded-3xl'
+          drawer ? 'max-h-[62dvh] rounded-t-3xl' : 'max-h-[90dvh] rounded-t-3xl sm:rounded-3xl'
         } glass-modal flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]`}
       >
         <div className="h-12 px-4 border-b border-black/5 dark:border-white/10 flex items-center justify-between shrink-0">
@@ -84,7 +86,7 @@ export const ModalShell: React.FC<ModalShellProps> = ({
             <X className="w-4 h-4" />
           </button>
         </div>
-        <div className="p-4 overflow-y-auto space-y-3">{children}</div>
+        <div className="p-4 flex-1 min-h-0 overflow-y-auto space-y-3">{children}</div>
       </div>
     </div>
   );
@@ -183,6 +185,9 @@ export const CloseFriendsModal: React.FC<{
       <p className="text-[12.5px] text-tg-muted">
         Только отмеченные люди увидят ваши зелёные Сторис и приватные Заметки.
       </p>
+      {others.length === 0 ? (
+        <div className="py-8 text-center text-[13px] text-tg-muted">Пока нет других пользователей</div>
+      ) : (
       <div className="space-y-1 max-h-[300px] overflow-y-auto">
         {others.map((u) => {
           const active = cfIds.has(u.id);
@@ -213,6 +218,7 @@ export const CloseFriendsModal: React.FC<{
           );
         })}
       </div>
+      )}
     </ModalShell>
   );
 };
@@ -386,44 +392,48 @@ export const ForwardMessageModal: React.FC<{
 
   return (
     <ModalShell title="Переслать сообщение" onClose={onClose}>
-      <div className="space-y-1 max-h-[300px] overflow-y-auto">
-        {sendable.map((c) => {
-          const isCustomAv =
-            c.type === 'dm' || (c.avatar_url && !c.avatar_url.includes('quki-logo'));
-          return (
-            <button
-              key={c.id}
-              type="button"
-              disabled={busyId !== null}
-              onClick={() => forwardTo(c)}
-              className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-tg-hover text-left transition-colors disabled:opacity-60"
-            >
-              <div className="flex items-center gap-2.5 min-w-0">
-                {isCustomAv ? (
-                  <img src={c.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover" />
-                ) : (
-                  <div
-                    className={`w-9 h-9 rounded-full flex items-center justify-center text-white shrink-0 ${
-                      c.type === 'channel' ? 'bg-[#2B5278]' : 'bg-[#3A4D3F]'
-                    }`}
-                  >
-                    {c.type === 'channel' ? <Megaphone className="w-4 h-4" /> : <Users className="w-4 h-4" />}
-                  </div>
-                )}
-                <div className="min-w-0">
-                  <div className="text-[13.5px] font-medium text-tg-text truncate">{c.title}</div>
-                  <div className="text-[12px] text-tg-muted">
-                    {c.type === 'dm' ? 'Личный чат' : c.type === 'group' ? 'Группа' : 'Канал'}
+      {sendable.length === 0 ? (
+        <div className="py-8 text-center text-[13px] text-tg-muted">Нет доступных чатов</div>
+      ) : (
+        <div className="space-y-1 max-h-[300px] overflow-y-auto">
+          {sendable.map((c) => {
+            const isCustomAv =
+              c.type === 'dm' || (c.avatar_url && !c.avatar_url.includes('quki-logo'));
+            return (
+              <button
+                key={c.id}
+                type="button"
+                disabled={busyId !== null}
+                onClick={() => forwardTo(c)}
+                className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-tg-hover text-left transition-colors disabled:opacity-60"
+              >
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {isCustomAv ? (
+                    <img src={c.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover" />
+                  ) : (
+                    <div
+                      className={`w-9 h-9 rounded-full flex items-center justify-center text-white shrink-0 ${
+                        c.type === 'channel' ? 'bg-[#2B5278]' : 'bg-[#3A4D3F]'
+                      }`}
+                    >
+                      {c.type === 'channel' ? <Megaphone className="w-4 h-4" /> : <Users className="w-4 h-4" />}
+                    </div>
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[13.5px] font-medium text-tg-text truncate">{c.title}</div>
+                    <div className="text-[12px] text-tg-muted">
+                      {c.type === 'dm' ? 'Личный чат' : c.type === 'group' ? 'Группа' : 'Канал'}
+                    </div>
                   </div>
                 </div>
-              </div>
-              <span className="h-7 px-3 rounded-lg glass-btn-accent text-[12px] font-medium flex items-center">
-                {busyId === c.id ? '...' : 'Переслать'}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+                <span className="h-7 px-3 rounded-lg glass-btn-accent text-[12px] font-medium flex items-center">
+                  {busyId === c.id ? '...' : 'Переслать'}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </ModalShell>
   );
 };
@@ -459,7 +469,8 @@ export const NewChatModal: React.FC<{
   };
 
   const createGroup = async () => {
-    if (!title.trim() || busy) return onToast('Введите название');
+    if (busy) return;
+    if (!title.trim()) return onToast('Введите название');
     setBusy(true);
     try {
       const res = await api<{ chat: Chat }>('/api/chats/group', {
@@ -610,7 +621,8 @@ export const CreatePostModal: React.FC<{
   }, [previews]);
 
   const submit = async () => {
-    if (!files.length || busy) {
+    if (busy) return;
+    if (!files.length) {
       return onToast(mode === 'clip' ? 'Выберите видео или кадр' : 'Выберите фото или видео');
     }
     setBusy(true);
@@ -633,6 +645,29 @@ export const CreatePostModal: React.FC<{
 
   return (
     <ModalShell title={mode === 'clip' ? 'Новый Qukis' : 'Новая публикация'} onClose={onClose}>
+      {previews.length > 0 && (
+        <div className="flex gap-2 overflow-x-auto no-scrollbar rounded-xl">
+          {previews.map((p, idx) =>
+            p.isVideo ? (
+              <video
+                key={idx}
+                src={p.url}
+                controls
+                muted
+                playsInline
+                className={`${previews.length > 1 ? 'w-44 shrink-0' : 'w-full'} max-h-[220px] rounded-xl object-cover bg-black`}
+              />
+            ) : (
+              <img
+                key={idx}
+                src={p.url}
+                alt=""
+                className={`${previews.length > 1 ? 'w-44 shrink-0' : 'w-full'} max-h-[220px] rounded-xl object-cover`}
+              />
+            )
+          )}
+        </div>
+      )}
       <label className="block border border-dashed border-tg-border hover:border-tg-accent rounded-xl p-4 text-center cursor-pointer transition-colors">
         <input
           type="file"
@@ -640,7 +675,11 @@ export const CreatePostModal: React.FC<{
           accept={mode === 'clip' ? 'video/*,image/*' : 'image/*,video/*'}
           hidden
           onChange={(e) => {
-            const list = Array.from(e.target.files || []).slice(0, 10);
+            const raw = Array.from(e.target.files || []).slice(0, 10);
+            e.target.value = '';
+            if (!raw.length) return;
+            const list = raw.filter((f) => f.size <= 20 * 1024 * 1024);
+            if (list.length < raw.length) onToast('Файлы > 20 МБ пропущены');
             if (!list.length) return;
             previews.forEach((p) => URL.revokeObjectURL(p.url));
             setFiles(list);
@@ -649,37 +688,16 @@ export const CreatePostModal: React.FC<{
             );
           }}
         />
-        {previews.length > 0 ? (
-          <div className="flex gap-2 overflow-x-auto no-scrollbar">
-            {previews.map((p, idx) =>
-              p.isVideo ? (
-                <video
-                  key={idx}
-                  src={p.url}
-                  controls
-                  muted
-                  className={`${previews.length > 1 ? 'w-44 shrink-0' : 'w-full'} max-h-[220px] rounded-lg object-cover`}
-                />
-              ) : (
-                <img
-                  key={idx}
-                  src={p.url}
-                  alt=""
-                  className={`${previews.length > 1 ? 'w-44 shrink-0' : 'w-full'} max-h-[220px] rounded-lg object-cover`}
-                />
-              )
-            )}
-          </div>
-        ) : (
-          <div className="py-4 flex flex-col items-center gap-2 text-tg-muted text-[13px]">
-            {mode === 'clip' ? <Clapperboard className="w-7 h-7" /> : <ImageIcon className="w-7 h-7" />}
-            <span>
-              {mode === 'clip'
+        <div className={`${previews.length > 0 ? 'py-1' : 'py-4'} flex flex-col items-center gap-1.5 text-tg-muted text-[13px]`}>
+          {mode === 'clip' ? <Clapperboard className="w-6 h-6" /> : <ImageIcon className="w-6 h-6" />}
+          <span>
+            {previews.length > 0
+              ? 'Выбрать другие файлы (до 20 МБ)'
+              : mode === 'clip'
                 ? 'Выберите вертикальное видео (MP4 / WebM)'
                 : 'Выберите 1 или несколько фото/видео (карусель)'}
-            </span>
-          </div>
-        )}
+          </span>
+        </div>
       </label>
 
       <textarea
@@ -745,7 +763,8 @@ export const CreateStoryModal: React.FC<{
   }, [preview]);
 
   const submit = async () => {
-    if (!file || busy) return onToast('Выберите фото или видео');
+    if (busy) return;
+    if (!file) return onToast('Выберите фото или видео');
     setBusy(true);
     const fd = new FormData();
     fd.append('file', file);
@@ -765,32 +784,31 @@ export const CreateStoryModal: React.FC<{
 
   return (
     <ModalShell title="Новая сторис" onClose={onClose}>
-      <label className="block border border-dashed border-tg-border hover:border-tg-accent rounded-xl p-5 text-center cursor-pointer transition-colors">
+      {preview &&
+        (file?.type.startsWith('video/') ? (
+          <video src={preview} controls muted playsInline className="w-full max-h-[240px] rounded-xl object-cover bg-black" />
+        ) : (
+          <img src={preview} alt="" className="w-full max-h-[240px] rounded-xl object-cover" />
+        ))}
+      <label className="block border border-dashed border-tg-border hover:border-tg-accent rounded-xl p-4 text-center cursor-pointer transition-colors">
         <input
           type="file"
           accept="image/*,video/*"
           hidden
           onChange={(e) => {
             const f = e.target.files?.[0];
-            if (f) {
-              if (preview) URL.revokeObjectURL(preview);
-              setFile(f);
-              setPreview(URL.createObjectURL(f));
-            }
+            e.target.value = '';
+            if (!f) return;
+            if (f.size > 20 * 1024 * 1024) return onToast('Файл больше 20 МБ');
+            if (preview) URL.revokeObjectURL(preview);
+            setFile(f);
+            setPreview(URL.createObjectURL(f));
           }}
         />
-        {preview ? (
-          file?.type.startsWith('video/') ? (
-            <video src={preview} controls muted className="w-full max-h-[240px] rounded-lg object-cover" />
-          ) : (
-            <img src={preview} alt="" className="w-full max-h-[240px] rounded-lg object-cover" />
-          )
-        ) : (
-          <div className="py-5 flex flex-col items-center gap-2 text-tg-muted text-[13px]">
-            <ImageIcon className="w-7 h-7" />
-            <span>Выберите фото или видео (24ч)</span>
-          </div>
-        )}
+        <div className={`${preview ? 'py-1' : 'py-5'} flex flex-col items-center gap-1.5 text-tg-muted text-[13px]`}>
+          <ImageIcon className="w-6 h-6" />
+          <span>{preview ? 'Выбрать другой файл (до 20 МБ)' : 'Выберите фото или видео (24ч)'}</span>
+        </div>
       </label>
       <input
         value={caption}
@@ -839,7 +857,8 @@ export const NoteModal: React.FC<{
   const [busy, setBusy] = useState(false);
 
   const save = async () => {
-    if (!text.trim() || busy) return onToast('Введите текст заметки');
+    if (busy) return;
+    if (!text.trim()) return onToast('Введите текст заметки');
     setBusy(true);
     try {
       await api('/api/notes', {
@@ -863,6 +882,8 @@ export const NoteModal: React.FC<{
       await api('/api/notes', { method: 'DELETE' });
       onClose();
       onSaved();
+    } catch (err: any) {
+      onToast(err.message || 'Не удалось удалить заметку');
     } finally {
       setBusy(false);
     }
@@ -941,15 +962,27 @@ export const CommentsModal: React.FC<{
 }> = ({ post, drawer = false, onClose, onCountChange, onOpenProfile, onToast }) => {
   const [comments, setComments] = useState<PostComment[]>([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
+    let cancelled = false;
     setLoading(true);
+    setLoadError(false);
     api<{ comments: PostComment[] }>(`/api/posts/${post.id}/comments`)
-      .then((res) => setComments(res.comments || []))
-      .catch(() => {})
-      .finally(() => setLoading(false));
+      .then((res) => {
+        if (!cancelled) setComments(res.comments || []);
+      })
+      .catch(() => {
+        if (!cancelled) setLoadError(true);
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
   }, [post.id]);
 
   const submit = async (e: React.FormEvent) => {
@@ -972,10 +1005,12 @@ export const CommentsModal: React.FC<{
   };
 
   return (
-    <ModalShell title="Комментарии" onClose={onClose} drawer={drawer}>
-      <div className="space-y-3 max-h-[280px] overflow-y-auto">
+    <ModalShell title="Комментарии" onClose={onClose} drawer={drawer} zIndex="z-[55]">
+      <div className="space-y-3">
         {loading ? (
           <div className="py-8 text-center text-[13px] text-tg-muted">Загрузка...</div>
+        ) : loadError ? (
+          <div className="py-8 text-center text-[13px] text-rose-500">Не удалось загрузить комментарии</div>
         ) : comments.length === 0 ? (
           <div className="py-8 text-center text-[13px] text-tg-muted">Пока нет комментариев</div>
         ) : (
@@ -1061,7 +1096,7 @@ export const SharePostModal: React.FC<{
   };
 
   return (
-    <ModalShell title="Отправить в чат" onClose={onClose}>
+    <ModalShell title="Отправить в чат" onClose={onClose} zIndex="z-[55]">
       {sendable.length === 0 ? (
         <div className="py-8 text-center text-[13px] text-tg-muted">Нет доступных чатов</div>
       ) : (
@@ -1130,6 +1165,7 @@ export const EditProfileModal: React.FC<{
 
   const save = async () => {
     if (busy) return;
+    if (!displayName.trim()) return onToast('Введите имя');
     setBusy(true);
     const fd = new FormData();
     fd.append('display_name', displayName.trim());
@@ -1159,13 +1195,14 @@ export const EditProfileModal: React.FC<{
             hidden
             onChange={(e) => {
               const f = e.target.files?.[0];
-              if (f) {
-                if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
-                const nextUrl = URL.createObjectURL(f);
-                blobUrlRef.current = nextUrl;
-                setAvFile(f);
-                setAvPreview(nextUrl);
-              }
+              e.target.value = '';
+              if (!f) return;
+              if (f.size > 20 * 1024 * 1024) return onToast('Файл больше 20 МБ');
+              if (blobUrlRef.current) URL.revokeObjectURL(blobUrlRef.current);
+              const nextUrl = URL.createObjectURL(f);
+              blobUrlRef.current = nextUrl;
+              setAvFile(f);
+              setAvPreview(nextUrl);
             }}
           />
         </label>

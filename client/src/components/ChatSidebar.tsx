@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Check,
@@ -87,14 +87,22 @@ export const ChatSidebar: React.FC<Props> = ({
   onLogout,
 }) => {
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     if (!menuOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMenuOpen(false);
     };
+    const onDown = (e: PointerEvent) => {
+      if (!menuWrapRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown);
+    };
   }, [menuOpen]);
 
   const unreadByFolder = (f: ChatFolder) =>
@@ -117,7 +125,8 @@ export const ChatSidebar: React.FC<Props> = ({
   return (
     <aside className="w-full md:w-[356px] lg:w-[372px] shrink-0 h-full glass-sidebar flex flex-col relative select-none">
       {/* Telegram Top Bar */}
-      <div className="h-[54px] px-3 flex items-center gap-2 shrink-0">
+      <div ref={menuWrapRef} className="pt-[env(safe-area-inset-top)] relative shrink-0">
+      <div className="h-[54px] px-3 flex items-center gap-2">
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
@@ -160,11 +169,9 @@ export const ChatSidebar: React.FC<Props> = ({
         </button>
       </div>
 
-      {/* Click-outside Backdrop + Liquid Glass Telegram Menu */}
+      {/* Liquid Glass Telegram Menu */}
       {menuOpen && (
-        <>
-          <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-          <div className="absolute top-[54px] left-3 w-[256px] glass-popover rounded-2xl z-40 py-1.5 overflow-hidden">
+          <div className="absolute top-[calc(54px+env(safe-area-inset-top))] left-3 w-[256px] glass-popover rounded-2xl z-40 py-1.5 overflow-hidden">
             <button
               type="button"
               onClick={() => {
@@ -233,8 +240,8 @@ export const ChatSidebar: React.FC<Props> = ({
               </button>
             </div>
           </div>
-        </>
       )}
+      </div>
 
       {/* Compact Telegram-style Stories & Notes Strip */}
       <StoriesStrip
@@ -426,7 +433,7 @@ export const ChatSidebar: React.FC<Props> = ({
                               : 'bg-tg-accent text-white'
                           }`}
                         >
-                          {chat.unread_count}
+                          {chat.unread_count > 99 ? '99+' : chat.unread_count}
                         </span>
                       )}
                     </div>
@@ -464,7 +471,7 @@ export const ChatSidebar: React.FC<Props> = ({
                 <Icon className="w-[20px] h-[20px]" strokeWidth={active ? 2.2 : 1.8} />
                 {badge > 0 && (
                   <span className="absolute -top-0.5 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-tg-accent text-white text-[10px] font-semibold flex items-center justify-center shadow-sm">
-                    {badge}
+                    {badge > 99 ? '99+' : badge}
                   </span>
                 )}
               </div>

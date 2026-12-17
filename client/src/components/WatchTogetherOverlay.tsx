@@ -6,6 +6,8 @@ import {
   Play,
   Send,
   Tv,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { api, socket } from '../lib/api';
@@ -31,12 +33,14 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
   onClose,
   onToast,
 }) => {
-  const [idx, setIdx] = useState(initialIndex);
+  const [idx, setIdx] = useState(Math.max(0, Math.min(posts.length - 1, initialIndex)));
   const [paused, setPaused] = useState(false);
+  const [muted, setMuted] = useState(true);
   const [msgText, setMsgText] = useState('');
   const [bursts, setBursts] = useState<Array<{ id: number; emoji: string; who: string }>>([]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const chatEndRef = useRef<HTMLDivElement>(null);
+  const burstTimersRef = useRef<Set<number>>(new Set());
 
   const clip = posts[idx] || posts[0];
 
@@ -44,12 +48,32 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
     chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages.length]);
 
+  useEffect(() => {
+    return () => {
+      burstTimersRef.current.forEach((t) => window.clearTimeout(t));
+      burstTimersRef.current.clear();
+    };
+  }, []);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') handleClose();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [chat.id]);
+
   // Listen for synchronized Watch Together updates from chat peers
   useEffect(() => {
     return socket.subscribe((ev) => {
       if (ev.chat_id !== chat.id) return;
       if (ev.type === 'watch:sync') {
-        if (typeof ev.index === 'number') setIdx(ev.index);
+        if (typeof ev.post_id === 'number') {
+          const found = posts.findIndex((p) => p.id === ev.post_id);
+          if (found >= 0) setIdx(found);
+        } else if (typeof ev.index === 'number' && posts.length > 0) {
+          setIdx(Math.max(0, Math.min(posts.length - 1, ev.index)));
+        }
         if (typeof ev.paused === 'boolean') setPaused(ev.paused);
         if (typeof ev.time === 'number' && videoRef.current) {
           videoRef.current.currentTime = ev.time;
@@ -57,14 +81,16 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
       } else if (ev.type === 'watch:react' && ev.emoji) {
         const bid = Date.now() + Math.random();
         setBursts((prev) => [...prev, { id: bid, emoji: ev.emoji, who: ev.from_name || '' }]);
-        window.setTimeout(() => {
+        const timer = window.setTimeout(() => {
+          burstTimersRef.current.delete(timer);
           setBursts((prev) => prev.filter((b) => b.id !== bid));
         }, 1600);
+        burstTimersRef.current.add(timer);
       } else if (ev.type === 'watch:end') {
         onToast(`${ev.from_name || 'Собеседник'} вышел из совместного просмотра`);
       }
     });
-  }, [chat.id, onToast]);
+  }, [chat.id, posts, onToast]);
 
   useEffect(() => {
     const vid = videoRef.current;
@@ -74,23 +100,28 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
   }, [paused, idx]);
 
   const broadcastSync = (nextIdx: number, nextPaused: boolean) => {
-    setIdx(nextIdx);
+    const clamped = Math.max(0, Math.min(posts.length - 1, nextIdx));
+    const syncTime = clamped !== idx ? 0 : videoRef.current?.currentTime || 0;
+    setIdx(clamped);
     setPaused(nextPaused);
     socket.send({
       type: 'watch:sync',
       chat_id: chat.id,
-      index: nextIdx,
+      index: clamped,
+      post_id: posts[clamped]?.id,
       paused: nextPaused,
-      time: videoRef.current?.currentTime || 0,
+      time: syncTime,
     });
   };
 
   const sendReaction = (emoji: string) => {
     const bid = Date.now() + Math.random();
     setBursts((prev) => [...prev, { id: bid, emoji, who: me.display_name }]);
-    window.setTimeout(() => {
+    const timer = window.setTimeout(() => {
+      burstTimersRef.current.delete(timer);
       setBursts((prev) => prev.filter((b) => b.id !== bid));
     }, 1600);
+    burstTimersRef.current.add(timer);
     socket.send({ type: 'watch:react', chat_id: chat.id, emoji });
   };
 
@@ -121,7 +152,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
       role="dialog"
       aria-modal="true"
       aria-label="Watch Together Qukis"
-      className="fixed inset-0 z-[65] bg-[#08080A]/96 backdrop-blur-xl flex flex-col text-white"
+      className="fixed inset-0 z-[65] bg-[#08080A]/94 flex flex-col text-white"
     >
       {/* Top Bar */}
       <header className="h-14 px-4 bg-white/[0.04] backdrop-blur-xl border-b border-white/12 flex items-center justify-between shrink-0">
@@ -159,6 +190,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
                 ref={videoRef}
                 src={clip.media_url}
                 autoPlay
+                muted={muted}
                 loop
                 playsInline
                 onClick={() => broadcastSync(idx, !paused)}
@@ -222,6 +254,14 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
               className="w-10 h-10 rounded-full glass-dark-pill hover:bg-white/15 disabled:opacity-30 flex items-center justify-center"
             >
               <ChevronDown className="w-5 h-5" />
+            </button>
+            <button
+              type="button"
+              onClick={() => setMuted((v) => !v)}
+              aria-label={muted ? 'Включить звук' : 'Выключить звук'}
+              className="w-10 h-10 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center"
+            >
+              {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
           </div>
         </div>

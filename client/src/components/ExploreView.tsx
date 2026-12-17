@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BadgeCheck, Heart, MessageCircle, Play, Search, X } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, Heart, Layers, MessageCircle, Play, Search, X } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Post, User } from '../types';
 
@@ -29,19 +29,48 @@ export const ExploreView: React.FC<Props> = ({
   onToast,
 }) => {
   const [query, setQuery] = useState('');
+  const [searchUsers, setSearchUsers] = useState<User[] | null>(null);
+  const [globalPosts, setGlobalPosts] = useState<Post[] | null>(null);
   const debounceRef = useRef<number | null>(null);
+  const searchSeqRef = useRef(0);
 
   useEffect(() => {
+    let cancelled = false;
+    api<{ posts: Post[] }>('/api/posts?tab=feed&limit=60')
+      .then((res) => {
+        if (!cancelled) setGlobalPosts(res.posts || []);
+      })
+      .catch(() => {});
     return () => {
+      cancelled = true;
       if (debounceRef.current) window.clearTimeout(debounceRef.current);
     };
   }, []);
 
+  const fetchFilteredUsers = (val: string) => {
+    const reqId = ++searchSeqRef.current;
+    const trimmed = val.trim();
+    if (!trimmed) {
+      setSearchUsers(null);
+      return;
+    }
+    api<{ users: User[] }>(`/api/users?q=${encodeURIComponent(trimmed)}`)
+      .then((res) => {
+        if (searchSeqRef.current === reqId) setSearchUsers(res.users || []);
+      })
+      .catch(() => {});
+  };
+
   const handleSearch = (val: string) => {
     setQuery(val);
     if (debounceRef.current) window.clearTimeout(debounceRef.current);
+    if (!val.trim()) {
+      searchSeqRef.current += 1;
+      setSearchUsers(null);
+      return;
+    }
     debounceRef.current = window.setTimeout(() => {
-      onRefreshUsers(val);
+      fetchFilteredUsers(val);
     }, 220);
   };
 
@@ -49,27 +78,33 @@ export const ExploreView: React.FC<Props> = ({
     try {
       const res = await api<{ following: boolean }>(`/api/users/${u.id}/follow`, { method: 'POST' });
       onFollowToggle(u.id, res.following);
-      onRefreshUsers(query);
+      if (searchUsers) {
+        setSearchUsers((prev) =>
+          prev ? prev.map((x) => (x.id === u.id ? { ...x, following: res.following } : x)) : null
+        );
+      }
+      onRefreshUsers();
     } catch (err: any) {
       onToast(err.message);
     }
   };
 
-  const people = users.filter((u) => u.id !== me.id);
+  const people = (searchUsers ?? users).filter((u) => u.id !== me.id);
   const q = query.trim().toLowerCase();
+  const basePosts = globalPosts ?? posts;
   const filteredPosts = q
-    ? posts.filter(
+    ? basePosts.filter(
         (p) =>
           (p.caption || '').toLowerCase().includes(q) ||
           (p.location || '').toLowerCase().includes(q) ||
           p.author.username.toLowerCase().includes(q)
       )
-    : posts;
+    : basePosts;
 
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
-      <header className="sticky top-0 z-10 h-[56px] px-4 glass-bar border-b">
-        <div className="max-w-[900px] mx-auto h-full flex items-center gap-3">
+      <header className="sticky top-0 z-10 min-h-[56px] pt-[env(safe-area-inset-top)] px-4 glass-bar border-b flex items-center">
+        <div className="max-w-[900px] w-full mx-auto h-[56px] flex items-center gap-3">
           <button
             type="button"
             onClick={onBackToFeed}
@@ -103,7 +138,7 @@ export const ExploreView: React.FC<Props> = ({
         </div>
       </header>
 
-      <div className="max-w-[900px] mx-auto px-3 sm:px-4 pt-4 pb-24 space-y-5">
+      <div className="max-w-[900px] mx-auto px-3 sm:px-4 pt-4 pb-[calc(96px+env(safe-area-inset-bottom))] space-y-5">
         {people.length > 0 && (
           <div>
             <h2 className="text-[12px] font-medium uppercase tracking-wider text-tg-muted mb-2.5 px-1">
@@ -167,39 +202,55 @@ export const ExploreView: React.FC<Props> = ({
             <div className="py-12 text-center text-[13px] text-tg-muted">Ничего не найдено</div>
           ) : (
             <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
-              {filteredPosts.map((p) => (
-                <button
-                  key={p.id}
-                  type="button"
-                  aria-label={p.caption || `Публикация @${p.author.username}`}
-                  onClick={() => onOpenPostModal(p)}
-                  className="group relative aspect-square rounded-lg sm:rounded-xl bg-black/10 dark:bg-white/5 border border-black/5 dark:border-white/10 overflow-hidden"
-                >
-                  {p.media_type === 'video' ? (
-                    <>
-                      <video src={p.media_url} muted playsInline className="w-full h-full object-cover" />
-                      <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/55 text-white flex items-center justify-center">
-                        <Play className="w-3 h-3 fill-white translate-x-[0.5px]" />
+              {filteredPosts.map((p) => {
+                const isCarousel = (p.media_items?.length || 0) > 1;
+                return (
+                  <button
+                    key={p.id}
+                    type="button"
+                    aria-label={p.caption || `Публикация @${p.author.username}`}
+                    onClick={() => onOpenPostModal(p)}
+                    className="group relative aspect-square rounded-lg sm:rounded-xl bg-black/10 dark:bg-white/5 border border-black/5 dark:border-white/10 overflow-hidden"
+                  >
+                    {p.media_type === 'video' ? (
+                      <>
+                        <video
+                          src={p.media_url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="w-full h-full object-cover"
+                        />
+                        <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/55 text-white flex items-center justify-center">
+                          <Play className="w-3 h-3 fill-white translate-x-[0.5px]" />
+                        </span>
+                      </>
+                    ) : (
+                      <>
+                        <img
+                          src={p.media_url}
+                          alt={p.caption || 'Публикация'}
+                          loading="lazy"
+                          className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                        />
+                        {isCarousel && (
+                          <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/55 text-white flex items-center justify-center">
+                            <Layers className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+                      </>
+                    )}
+                    <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-4 text-white text-[13.5px] font-semibold">
+                      <span className="flex items-center gap-1.5">
+                        <Heart className="w-4 h-4 fill-white" /> {p.likes_count}
                       </span>
-                    </>
-                  ) : (
-                    <img
-                      src={p.media_url}
-                      alt={p.caption || 'Публикация'}
-                      loading="lazy"
-                      className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                    />
-                  )}
-                  <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center gap-4 text-white text-[13.5px] font-semibold">
-                    <span className="flex items-center gap-1.5">
-                      <Heart className="w-4 h-4 fill-white" /> {p.likes_count}
-                    </span>
-                    <span className="flex items-center gap-1.5">
-                      <MessageCircle className="w-4 h-4 fill-white" /> {p.comments_count}
-                    </span>
-                  </div>
-                </button>
-              ))}
+                      <span className="flex items-center gap-1.5">
+                        <MessageCircle className="w-4 h-4 fill-white" /> {p.comments_count}
+                      </span>
+                    </div>
+                  </button>
+                );
+              })}
             </div>
           )}
         </div>

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
@@ -61,10 +61,13 @@ export const ProfileView: React.FC<Props> = ({
   } | null>(null);
   const [tab, setTab] = useState<'posts' | 'channel' | 'saved'>('posts');
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const menuWrapRef = useRef<HTMLDivElement>(null);
 
-  const load = async () => {
+  const load = async (isCancelled?: () => boolean) => {
     setLoading(true);
+    setLoadError(false);
     try {
       const res = await api<{
         profile: User;
@@ -72,26 +75,60 @@ export const ProfileView: React.FC<Props> = ({
         saved: Post[];
         linked_channel: LinkedChannel | null;
       }>(`/api/users/${encodeURIComponent(username)}`);
-      setData(res);
+      if (!isCancelled || !isCancelled()) {
+        setData(res);
+      }
     } catch (err: any) {
-      onToast(err.message);
+      if (!isCancelled || !isCancelled()) {
+        setLoadError(true);
+        onToast(err.message);
+      }
     } finally {
-      setLoading(false);
+      if (!isCancelled || !isCancelled()) {
+        setLoading(false);
+      }
     }
   };
 
   useEffect(() => {
+    let cancelled = false;
     setTab('posts');
     setMenuOpen(false);
-    load();
+    load(() => cancelled);
+    return () => {
+      cancelled = true;
+    };
   }, [username]);
+
+  // Close settings menu via document pointerdown + Escape (works outside backdrop-filter header!)
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onPointerDown = (e: PointerEvent) => {
+      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setMenuOpen(false);
+    };
+    document.addEventListener('pointerdown', onPointerDown);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown);
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
 
   const syncedPosts = useMemo(() => {
     if (!data) return [];
     const byId = new Map(globalPosts.map((p) => [p.id, p]));
-    return data.posts
-      .filter((p) => byId.size === 0 || byId.has(p.id) || p.user_id === data.profile.id)
-      .map((p) => byId.get(p.id) || p);
+    const mapped = data.posts.map((p) => byId.get(p.id) || p);
+    // Include newly created posts by this author that aren't in snapshot yet
+    const existingIds = new Set(mapped.map((p) => p.id));
+    const newlyAdded = globalPosts.filter(
+      (p) => p.user_id === data.profile.id && !existingIds.has(p.id)
+    );
+    return [...newlyAdded, ...mapped];
   }, [data, globalPosts]);
 
   const syncedSaved = useMemo(() => {
@@ -105,7 +142,7 @@ export const ProfileView: React.FC<Props> = ({
     return Array.from(byId.values());
   }, [data, globalPosts]);
 
-  if (loading || !data) {
+  if (loading) {
     return (
       <section className="flex-1 min-h-0 bg-transparent p-6">
         <div className="max-w-[780px] mx-auto animate-pulse space-y-6">
@@ -121,6 +158,30 @@ export const ProfileView: React.FC<Props> = ({
               <div key={n} className="aspect-square bg-tg-surface" />
             ))}
           </div>
+        </div>
+      </section>
+    );
+  }
+
+  if (loadError || !data) {
+    return (
+      <section className="flex-1 min-h-0 bg-transparent flex flex-col items-center justify-center p-6 gap-3 text-center">
+        <p className="text-[14px] text-tg-muted">Не удалось загрузить профиль @{username}</p>
+        <div className="flex items-center gap-2">
+          <button
+            type="button"
+            onClick={onBack}
+            className="h-9 px-4 rounded-xl glass-btn text-[13px] font-medium text-tg-text"
+          >
+            Назад
+          </button>
+          <button
+            type="button"
+            onClick={() => load()}
+            className="h-9 px-4 rounded-xl glass-btn-accent text-[13px] font-medium"
+          >
+            Повторить
+          </button>
         </div>
       </section>
     );
@@ -176,15 +237,15 @@ export const ProfileView: React.FC<Props> = ({
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
       {/* Liquid Glass Top Bar */}
-      <header className="sticky top-0 z-10 h-[52px] px-4 glass-bar border-b">
-        <div className="max-w-[780px] mx-auto h-full flex items-center justify-between relative">
+      <header className="sticky top-0 z-10 min-h-[52px] pt-[env(safe-area-inset-top)] px-4 glass-bar border-b flex items-center">
+        <div ref={menuWrapRef} className="max-w-[780px] w-full mx-auto h-[52px] flex items-center justify-between relative">
           <div className="flex items-center gap-2 min-w-0">
             {!profile.is_me && (
               <button
                 type="button"
                 onClick={onBack}
                 aria-label="Назад"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
               >
                 <ArrowLeft className="w-5 h-5" />
               </button>
@@ -201,7 +262,7 @@ export const ProfileView: React.FC<Props> = ({
               onClick={onToggleTheme}
               aria-label={dark ? 'Светлая тема' : 'Тёмная тема'}
               title={dark ? 'Светлая тема' : 'Тёмная тема'}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-tg-text/80 hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10"
             >
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -211,7 +272,8 @@ export const ProfileView: React.FC<Props> = ({
                 type="button"
                 onClick={() => setMenuOpen((v) => !v)}
                 aria-label="Настройки профиля"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+                aria-expanded={menuOpen}
+                className="w-8 h-8 rounded-full flex items-center justify-center text-tg-text/80 hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10"
               >
                 <MoreHorizontal className="w-5 h-5" />
               </button>
@@ -219,57 +281,54 @@ export const ProfileView: React.FC<Props> = ({
           </div>
 
           {menuOpen && profile.is_me && (
-            <>
-              <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-0 top-12 z-30 w-52 glass-popover rounded-2xl py-1 text-[13px] overflow-hidden">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onEditProfile(profile, load);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
-                >
-                  Редактировать профиль
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenCloseFriends();
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text flex items-center gap-2"
-                >
-                  <Star className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500" /> Близкие друзья
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onToggleTheme();
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
-                >
-                  {dark ? 'Светлая тема' : 'Тёмная тема'}
-                </button>
-                <div className="my-1 border-t border-tg-border" />
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onLogout();
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-rose-600 dark:text-rose-400 flex items-center gap-2"
-                >
-                  <LogOut className="w-3.5 h-3.5" /> Выйти из аккаунта
-                </button>
-              </div>
-            </>
+            <div className="absolute right-0 top-12 z-30 w-52 glass-popover rounded-2xl py-1 text-[13px] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onEditProfile(profile, () => load());
+                }}
+                className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
+              >
+                Редактировать профиль
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onOpenCloseFriends();
+                }}
+                className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text flex items-center gap-2"
+              >
+                <Star className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500" /> Близкие друзья
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onToggleTheme();
+                }}
+                className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
+              >
+                {dark ? 'Светлая тема' : 'Тёмная тема'}
+              </button>
+              <div className="my-1 border-t border-black/5 dark:border-white/10" />
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  onLogout();
+                }}
+                className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-rose-600 dark:text-rose-400 flex items-center gap-2"
+              >
+                <LogOut className="w-3.5 h-3.5" /> Выйти из аккаунта
+              </button>
+            </div>
           )}
         </div>
       </header>
 
-      <div className="max-w-[780px] mx-auto sm:px-5 pt-4 sm:pt-6 pb-24">
+      <div className="max-w-[780px] mx-auto sm:px-5 pt-4 sm:pt-6 pb-[calc(104px+env(safe-area-inset-bottom))]">
         {/* Liquid Glass Profile Header Card */}
         <div className="glass-card rounded-2xl p-4 sm:p-6 mx-3 sm:mx-0 mb-4">
           <div className="flex items-center gap-5 sm:gap-11">
@@ -511,7 +570,7 @@ export const ProfileView: React.FC<Props> = ({
 
         {/* Channel Tab (Channel-to-Profile Sync!) */}
         {tab === 'channel' && linked_channel ? (
-          <div className="px-3 sm:px-0 pt-2 space-y-4">
+          <div className="px-3 sm:px-0 pt-2 pb-8 space-y-4">
             <div className="p-4 rounded-2xl glass-card flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-11 h-11 rounded-full bg-[#2B5278] text-white flex items-center justify-center shrink-0">
@@ -522,7 +581,9 @@ export const ProfileView: React.FC<Props> = ({
                     {linked_channel.title}
                   </div>
                   <div className="text-[12.5px] text-tg-muted">
-                    {linked_channel.members_count} подписчиков · {linked_channel.description}
+                    {linked_channel.members_count}{' '}
+                    {ruPlural(linked_channel.members_count, ['подписчик', 'подписчика', 'подписчиков'])}
+                    {linked_channel.description ? ` · ${linked_channel.description}` : ''}
                   </div>
                 </div>
               </div>
@@ -547,6 +608,39 @@ export const ProfileView: React.FC<Props> = ({
                       alt=""
                       className="w-full max-h-[360px] object-cover rounded-xl"
                     />
+                  )}
+                  {m.media_url && (m.kind === 'video' || m.kind === 'video_note') && (
+                    <video
+                      src={m.media_url}
+                      controls
+                      playsInline
+                      preload="metadata"
+                      className="w-full max-h-[360px] rounded-xl bg-black"
+                    />
+                  )}
+                  {m.media_url && m.kind === 'voice' && (
+                    <audio src={m.media_url} controls className="w-full" />
+                  )}
+                  {m.shared_post && (
+                    <button
+                      type="button"
+                      onClick={() => onOpenPostModal(m.shared_post!)}
+                      className="flex items-center gap-3 p-2.5 rounded-xl glass-input w-full text-left"
+                    >
+                      <img
+                        src={m.shared_post.media_url}
+                        alt=""
+                        className="w-12 h-12 rounded-lg object-cover shrink-0"
+                      />
+                      <div className="min-w-0">
+                        <div className="text-[12.5px] font-semibold text-tg-text truncate">
+                          @{m.shared_post.author.username}
+                        </div>
+                        <div className="text-[12px] text-tg-muted truncate">
+                          {m.shared_post.caption || 'Публикация из ленты'}
+                        </div>
+                      </div>
+                    </button>
                   )}
                   {m.text && (
                     <p className="text-[14px] text-tg-text whitespace-pre-wrap leading-relaxed">
@@ -576,7 +670,13 @@ export const ProfileView: React.FC<Props> = ({
                 >
                   {p.media_type === 'video' ? (
                     <>
-                      <video src={p.media_url} muted playsInline className="w-full h-full object-cover" />
+                      <video
+                        src={p.media_url}
+                        muted
+                        playsInline
+                        preload="metadata"
+                        className="w-full h-full object-cover"
+                      />
                       <span className="absolute top-2 right-2 w-6 h-6 rounded-full bg-black/55 text-white flex items-center justify-center">
                         <Play className="w-3 h-3 fill-white translate-x-[0.5px]" />
                       </span>

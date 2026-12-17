@@ -26,6 +26,7 @@ export const StoriesStrip: React.FC<Props> = ({
   onOpenProfile,
 }) => {
   const myGroupIdx = storyGroups.findIndex((g) => g.user.id === me.id);
+  const myGroup = myGroupIdx >= 0 ? storyGroups[myGroupIdx] : null;
   const myNote = notes.find((n) => n.user_id === me.id);
 
   const others: Array<{
@@ -74,7 +75,9 @@ export const StoriesStrip: React.FC<Props> = ({
           type="button"
           onClick={onEditNote}
           title={myNote ? `${myNote.mood_emoji} ${myNote.text}` : 'Поставить заметку на 24ч'}
-          className="relative mb-1 z-10 w-full px-2 py-1 rounded-2xl glass-card text-[10.5px] leading-[1.2] text-tg-text text-center hover:border-tg-accent transition-colors"
+          className={`relative mb-1.5 z-10 w-full min-h-[26px] px-2 py-1 rounded-2xl glass-card text-[10.5px] leading-[1.2] text-tg-text text-center hover:border-tg-accent transition-colors ${
+            myNote?.close_friends_only ? '!border-emerald-500/70' : ''
+          }`}
         >
           <span className="line-clamp-2 break-words">
             {myNote ? `${myNote.mood_emoji} ${myNote.text}` : 'Заметка...'}
@@ -92,7 +95,13 @@ export const StoriesStrip: React.FC<Props> = ({
             onClick={() => (myGroupIdx >= 0 ? onOpenStory(myGroupIdx) : onCreateStory())}
             aria-label="Ваша сторис"
             className={`${avatarSize} rounded-full p-[2px] flex items-center justify-center transition-transform active:scale-95 ${
-              myGroupIdx >= 0 ? 'ig-ring-unseen' : 'bg-tg-border'
+              myGroup
+                ? myGroup.has_close_friends
+                  ? 'bg-emerald-500'
+                  : myGroup.has_unseen
+                  ? 'ig-ring-unseen'
+                  : 'bg-tg-border'
+                : 'bg-tg-border'
             }`}
           >
             <img
@@ -128,7 +137,7 @@ export const StoriesStrip: React.FC<Props> = ({
               type="button"
               onClick={() => onInspectNote(item.note!)}
               title={item.note.text}
-              className={`relative mb-1 z-10 w-full px-2 py-1 rounded-2xl glass-card text-[10.5px] leading-[1.2] text-tg-text text-center hover:border-tg-accent transition-colors ${
+              className={`relative mb-1.5 z-10 w-full min-h-[26px] px-2 py-1 rounded-2xl glass-card text-[10.5px] leading-[1.2] text-tg-text text-center hover:border-tg-accent transition-colors ${
                 item.note.close_friends_only ? '!border-emerald-500/70' : ''
               }`}
             >

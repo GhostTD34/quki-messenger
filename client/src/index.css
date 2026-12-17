@@ -28,12 +28,12 @@
   --glass-bar-bg: rgba(255, 255, 255, 0.66);
   --glass-sidebar-bg: rgba(255, 255, 255, 0.62);
   --glass-dock-bg: rgba(255, 255, 255, 0.74);
-  --glass-modal-bg: rgba(255, 255, 255, 0.80);
-  --glass-popover-bg: rgba(255, 255, 255, 0.84);
+  --glass-modal-bg: rgba(255, 255, 255, 0.88);
+  --glass-popover-bg: rgba(255, 255, 255, 0.92);
   --glass-card-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.56));
   --glass-input-bg: rgba(255, 255, 255, 0.62);
   --glass-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.58));
-  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-border: rgba(15, 23, 42, 0.11);
   --glass-stroke: rgba(15, 23, 42, 0.08);
   --glass-highlight: rgba(255, 255, 255, 0.92);
   --glass-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.12);
@@ -66,8 +66,8 @@ html.dark {
   --glass-bar-bg: rgba(18, 21, 30, 0.62);
   --glass-sidebar-bg: rgba(16, 19, 27, 0.64);
   --glass-dock-bg: rgba(22, 25, 36, 0.68);
-  --glass-modal-bg: rgba(20, 23, 33, 0.76);
-  --glass-popover-bg: rgba(24, 28, 40, 0.80);
+  --glass-modal-bg: rgba(20, 23, 33, 0.86);
+  --glass-popover-bg: rgba(24, 28, 40, 0.90);
   --glass-card-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
   --glass-input-bg: rgba(255, 255, 255, 0.065);
   --glass-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.05));
@@ -153,6 +153,7 @@ html.dark .quki-ambient {
 }
 
 /* Real frosted backdrop-filter ONLY on fixed/sticky chrome & floating overlays (3-5 layers max) */
+@layer components {
 .glass-sidebar {
   background: var(--glass-sidebar-bg);
   backdrop-filter: blur(18px) saturate(175%);
@@ -200,6 +201,13 @@ html.dark .quki-ambient {
   -webkit-backdrop-filter: blur(16px) saturate(180%);
   border: 1px solid rgba(255, 255, 255, 0.16);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 10px 28px -8px rgba(0, 0, 0, 0.5);
+}
+
+/* Zero-blur dark pill for scrolling containers & multi-item media rails (60fps!) */
+.glass-dark-pill-flat {
+  background: linear-gradient(145deg, rgba(22, 24, 34, 0.78), rgba(14, 16, 24, 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.45);
 }
 
 /* Zero-blur specular glass for scrolling cards & chat bubbles (60fps on iPhone & Android!) */
@@ -267,6 +275,7 @@ html.dark .glass-bubble-in {
   border: 1px solid rgba(255, 255, 255, 0.26);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 8px 20px -6px rgba(51, 144, 236, 0.45);
 }
+}
 
 /* Calm Telegram outgoing bubble themes (feed RGB triplets cleanly into glass-bubble-out) */
 html.dark .chat-theme-obsidian { --tg-bubble-out: 43 82 120; --tg-bubble-out-text: #FFFFFF; }
@@ -289,6 +298,7 @@ html:not(.dark) .chat-theme-neon {
   --tg-quote-out-bg: rgba(109, 40, 217, 0.1);
   --tg-quote-out-border: #7C3AED;
   --tg-quote-out-name: #5B21B6;
+  --tg-rx-out-bg: rgba(109, 40, 217, 0.14);
 }
 html:not(.dark) .chat-theme-aurora {
   --tg-bubble-out: 214 250 228;
@@ -297,6 +307,7 @@ html:not(.dark) .chat-theme-aurora {
   --tg-quote-out-bg: rgba(5, 150, 105, 0.12);
   --tg-quote-out-border: #059669;
   --tg-quote-out-name: #047857;
+  --tg-rx-out-bg: rgba(5, 150, 105, 0.14);
 }
 html:not(.dark) .chat-theme-sunset {
   --tg-bubble-out: 228 232 238;
@@ -305,6 +316,7 @@ html:not(.dark) .chat-theme-sunset {
   --tg-quote-out-bg: rgba(0, 0, 0, 0.06);
   --tg-quote-out-border: #6B7280;
   --tg-quote-out-name: #374151;
+  --tg-rx-out-bg: rgba(15, 23, 42, 0.08);
 }
 
 /* Authentic thin Instagram story gradient ring (unseen only) */

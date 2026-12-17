@@ -3,6 +3,8 @@
 let soundCtx: AudioContext | null = null;
 let loopTimer: number | null = null;
 let activeLoopKind: 'none' | 'ringtone' | 'ringback' = 'none';
+let loopGeneration = 0;
+const activeOscs = new Set<OscillatorNode>();
 
 function getSoundCtx(): AudioContext | null {
   try {
@@ -36,6 +38,48 @@ export function primeCallSounds() {
   } catch {}
 }
 
+function scheduleTone(
+  ctx: AudioContext,
+  freq: number,
+  startOffsetSec: number,
+  durationSec: number,
+  volume: number,
+  type: OscillatorType,
+  freqEnd?: number
+) {
+  try {
+    const now = ctx.currentTime + startOffsetSec;
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = type;
+    osc.frequency.setValueAtTime(freq, now);
+    if (freqEnd !== undefined) {
+      osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + durationSec);
+    }
+
+    // Soft click-free ADSR envelope
+    const attack = Math.min(0.018, durationSec * 0.25);
+    const release = Math.min(0.09, durationSec * 0.5);
+    gain.gain.setValueAtTime(0.0001, now);
+    gain.gain.linearRampToValueAtTime(volume, now + attack);
+    gain.gain.setValueAtTime(volume, Math.max(now + attack, now + durationSec - release));
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
+
+    osc.connect(gain);
+    gain.connect(ctx.destination);
+    activeOscs.add(osc);
+    osc.onended = () => {
+      activeOscs.delete(osc);
+      try {
+        osc.disconnect();
+        gain.disconnect();
+      } catch {}
+    };
+    osc.start(now);
+    osc.stop(now + durationSec + 0.02);
+  } catch {}
+}
+
 function playTone(
   freq: number,
   startOffsetSec: number,
@@ -45,37 +89,35 @@ function playTone(
   freqEnd?: number
 ) {
   const ctx = getSoundCtx();
-  if (!ctx || ctx.state !== 'running') return;
-  const now = ctx.currentTime + startOffsetSec;
-  const osc = ctx.createOscillator();
-  const gain = ctx.createGain();
-  osc.type = type;
-  osc.frequency.setValueAtTime(freq, now);
-  if (freqEnd !== undefined) {
-    osc.frequency.exponentialRampToValueAtTime(Math.max(40, freqEnd), now + durationSec);
+  if (!ctx) return;
+  const gen = loopGeneration;
+  if (ctx.state === 'suspended') {
+    ctx.resume().then(() => {
+      if (gen === loopGeneration && ctx.state === 'running') {
+        scheduleTone(ctx, freq, startOffsetSec, durationSec, volume, type, freqEnd);
+      }
+    }).catch(() => {});
+    return;
   }
-
-  // Soft click-free ADSR envelope
-  const attack = Math.min(0.018, durationSec * 0.25);
-  const release = Math.min(0.09, durationSec * 0.5);
-  gain.gain.setValueAtTime(0.0001, now);
-  gain.gain.linearRampToValueAtTime(volume, now + attack);
-  gain.gain.setValueAtTime(volume, Math.max(now + attack, now + durationSec - release));
-  gain.gain.exponentialRampToValueAtTime(0.0001, now + durationSec);
-
-  osc.connect(gain);
-  gain.connect(ctx.destination);
-  osc.start(now);
-  osc.stop(now + durationSec + 0.02);
+  if (ctx.state !== 'running') return;
+  scheduleTone(ctx, freq, startOffsetSec, durationSec, volume, type, freqEnd);
 }
 
 /** Stop any looping ringtone or outgoing ringback immediately */
 export function stopCallLoops() {
+  loopGeneration++;
   activeLoopKind = 'none';
   if (loopTimer !== null) {
     window.clearInterval(loopTimer);
     loopTimer = null;
   }
+  activeOscs.forEach((osc) => {
+    try {
+      osc.stop();
+      osc.disconnect();
+    } catch {}
+  });
+  activeOscs.clear();
   try {
     navigator.vibrate?.(0);
   } catch {}

@@ -6,6 +6,7 @@ import { QukiLogo } from './QukiLogo';
 interface Props {
   me: User;
   activeTab: MainTab;
+  isOwnProfile?: boolean;
   totalUnread: number;
   onGoChats: () => void;
   onSelectTab: (tab: MainTab) => void;
@@ -19,6 +20,7 @@ interface Props {
 export const SocialDock: React.FC<Props> = ({
   me,
   activeTab,
+  isOwnProfile = true,
   totalUnread,
   onGoChats,
   onSelectTab,
@@ -26,6 +28,7 @@ export const SocialDock: React.FC<Props> = ({
 }) => {
   const isClips = activeTab === 'clips';
   const isFeedActive = activeTab === 'feed' || activeTab === 'explore';
+  const isProfileActive = activeTab === 'profile' && isOwnProfile;
 
   return (
     <nav
@@ -53,7 +56,7 @@ export const SocialDock: React.FC<Props> = ({
             />
             {totalUnread > 0 && (
               <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-4 px-1 rounded-full bg-tg-accent text-white text-[10px] font-semibold flex items-center justify-center shadow-sm">
-                {totalUnread}
+                {totalUnread > 99 ? '99+' : totalUnread}
               </span>
             )}
           </div>
@@ -76,7 +79,7 @@ export const SocialDock: React.FC<Props> = ({
                 ? 'bg-white/15 text-white'
                 : 'bg-black/[0.06] dark:bg-white/[0.11] text-tg-text shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
               : isClips
-              ? 'text-white/55 hover:text-white'
+              ? 'text-white/75 hover:text-white'
               : 'text-tg-muted hover:text-tg-text'
           }`}
         >
@@ -97,7 +100,7 @@ export const SocialDock: React.FC<Props> = ({
                 : 'glass-btn-accent hover:brightness-105'
             }`}
           >
-            <Plus className="w-5 h-5 stroke-[2.5]" />
+            <Plus className={`w-5 h-5 stroke-[2.5] ${isClips ? 'text-[#0B0B0D]' : ''}`} />
           </button>
         </div>
 
@@ -120,7 +123,7 @@ export const SocialDock: React.FC<Props> = ({
           type="button"
           onClick={() => onSelectTab('profile')}
           className={`flex flex-col items-center justify-center gap-0.5 transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tg-accent rounded-2xl py-1 mx-0.5 ${
-            activeTab === 'profile'
+            isProfileActive
               ? isClips
                 ? 'bg-white/15 text-white'
                 : 'bg-black/[0.06] dark:bg-white/[0.11] text-tg-text shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
@@ -131,7 +134,7 @@ export const SocialDock: React.FC<Props> = ({
             src={me.avatar_url}
             alt=""
             className={`w-[23px] h-[23px] rounded-full object-cover transition-all ${
-              activeTab === 'profile'
+              isProfileActive
                 ? isClips
                   ? 'ring-2 ring-white'
                   : 'ring-2 ring-tg-text'
@@ -140,12 +143,12 @@ export const SocialDock: React.FC<Props> = ({
           />
           <span
             className={`text-[10px] font-medium ${
-              activeTab === 'profile'
+              isProfileActive
                 ? isClips
                   ? 'text-white'
                   : 'text-tg-text'
                 : isClips
-                ? 'text-white/55'
+                ? 'text-white/75'
                 : 'text-tg-muted'
             }`}
           >

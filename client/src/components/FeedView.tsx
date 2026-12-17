@@ -49,6 +49,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
   const [captionExpanded, setCaptionExpanded] = useState(false);
   const [slideIdx, setSlideIdx] = useState(0);
   const lastTapRef = useRef(0);
+  const menuWrapRef = useRef<HTMLDivElement>(null);
 
   const items =
     post.media_items && post.media_items.length > 0
@@ -61,8 +62,15 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') setMenuOpen(false);
     };
+    const onDown = (e: PointerEvent) => {
+      if (!menuWrapRef.current?.contains(e.target as Node)) setMenuOpen(false);
+    };
     window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
+    document.addEventListener('pointerdown', onDown);
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.removeEventListener('pointerdown', onDown);
+    };
   }, [menuOpen]);
 
   const handleLike = async (isDoubleTap = false) => {
@@ -198,7 +206,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div ref={menuWrapRef} className="flex items-center gap-2 relative">
             {post.author.id !== me.id && !post.author_following && (
               <button
                 type="button"
@@ -216,12 +224,9 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
             >
               <MoreHorizontal className="w-5 h-5" />
             </button>
-          </div>
 
           {menuOpen && (
-            <>
-              <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-0 top-11 z-30 w-48 glass-popover rounded-2xl py-1 overflow-hidden text-[13px]">
+              <div className="absolute right-0 top-10 z-40 w-48 glass-popover rounded-2xl py-1 overflow-hidden text-[13px]">
                 {post.author.id !== me.id && (
                   <button
                     type="button"
@@ -264,8 +269,8 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                   </>
                 )}
               </div>
-            </>
           )}
+          </div>
         </div>
       )}
 
@@ -281,21 +286,22 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
             src={currentMedia.url}
             controls
             playsInline
-            className="w-full max-h-[585px] object-contain bg-black"
+            preload="metadata"
+            className={`w-full ${compact ? 'max-h-[460px]' : 'max-h-[585px]'} object-contain bg-black`}
           />
         ) : (
           <img
             src={currentMedia.url}
             alt={post.caption || 'Публикация'}
             loading="lazy"
-            className="w-full max-h-[585px] object-cover"
+            className={`w-full ${compact ? 'max-h-[460px]' : 'max-h-[585px]'} object-cover`}
           />
         )}
 
         {/* Carousel Controls */}
         {items.length > 1 && (
           <>
-            <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full glass-dark-pill text-white text-[11.5px] font-medium pointer-events-none">
+            <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full glass-dark-pill-flat text-white text-[11.5px] font-medium pointer-events-none">
               {slideIdx + 1}/{items.length}
             </span>
             {slideIdx > 0 && (
@@ -306,7 +312,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                   e.stopPropagation();
                   setSlideIdx((i) => Math.max(0, i - 1));
                 }}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full glass-dark-pill hover:bg-black/70 text-white flex items-center justify-center transition"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full glass-dark-pill-flat hover:bg-black/70 text-white flex items-center justify-center transition"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -319,12 +325,12 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                   e.stopPropagation();
                   setSlideIdx((i) => Math.min(items.length - 1, i + 1));
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full glass-dark-pill hover:bg-black/70 text-white flex items-center justify-center transition"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full glass-dark-pill-flat hover:bg-black/70 text-white flex items-center justify-center transition"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
             )}
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-dark-pill">
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-dark-pill-flat">
               {items.map((_, i) => (
                 <button
                   key={i}
@@ -513,15 +519,15 @@ export const FeedView: React.FC<FeedProps> = ({
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
       {/* Frosted Liquid Glass Top Bar with segmented For You / Following pill */}
-      <header className="sticky top-0 z-10 h-[56px] px-4 glass-bar border-b">
-        <div className="max-w-[470px] mx-auto h-full flex items-center justify-between gap-2">
+      <header className="sticky top-0 z-10 pt-[env(safe-area-inset-top)] px-4 glass-bar border-b">
+        <div className="max-w-[470px] mx-auto h-[56px] flex items-center justify-between gap-2">
           <div className="inline-flex items-center p-1 rounded-full glass-input gap-1">
             <button
               type="button"
               onClick={() => onFeedModeChange('feed')}
               className={`px-3 py-1 rounded-full text-[13.5px] font-semibold tracking-tight transition-all ${
                 feedMode === 'feed'
-                  ? 'glass-btn text-tg-text shadow-sm'
+                  ? 'glass-btn text-tg-text shadow-sm ring-1 ring-black/10 dark:ring-white/15'
                   : 'text-tg-muted hover:text-tg-text'
               }`}
             >
@@ -532,7 +538,7 @@ export const FeedView: React.FC<FeedProps> = ({
               onClick={() => onFeedModeChange('following')}
               className={`px-3 py-1 rounded-full text-[13.5px] font-semibold tracking-tight transition-all ${
                 feedMode === 'following'
-                  ? 'glass-btn text-tg-text shadow-sm'
+                  ? 'glass-btn text-tg-text shadow-sm ring-1 ring-black/10 dark:ring-white/15'
                   : 'text-tg-muted hover:text-tg-text'
               }`}
             >
@@ -549,7 +555,7 @@ export const FeedView: React.FC<FeedProps> = ({
               className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full glass-btn hover:brightness-105 text-[13px] text-tg-muted hover:text-tg-text transition"
             >
               <Search className="w-3.5 h-3.5" />
-              <span className="hidden xs:inline sm:inline">Поиск</span>
+              <span className="inline">Поиск</span>
             </button>
             <button
               type="button"
@@ -564,7 +570,7 @@ export const FeedView: React.FC<FeedProps> = ({
         </div>
       </header>
 
-      <div className="max-w-[470px] mx-auto sm:px-4 pb-24">
+      <div className="max-w-[470px] mx-auto sm:px-4 pb-[calc(96px+env(safe-area-inset-bottom))]">
         <StoriesStrip
           me={me}
           storyGroups={storyGroups}

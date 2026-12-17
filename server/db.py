@@ -10,12 +10,15 @@ DATA_DIR = Path(os.environ.get("QUKI_DATA_DIR", str(ROOT_DIR / "data")))
 DB_PATH = DATA_DIR / "quki.db"
 
 
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+
+
 def get_conn() -> sqlite3.Connection:
-    DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = sqlite3.connect(str(DB_PATH), timeout=15.0, check_same_thread=False)
+    conn = sqlite3.connect(str(DB_PATH), timeout=5.0, check_same_thread=False)
     conn.row_factory = sqlite3.Row
-    conn.execute("PRAGMA journal_mode=WAL;")
     conn.execute("PRAGMA foreign_keys=ON;")
+    conn.execute("PRAGMA synchronous=NORMAL;")
+    conn.execute("PRAGMA busy_timeout=5000;")
     return conn
 
 
@@ -26,7 +29,9 @@ def _ensure_column(cur: sqlite3.Cursor, table: str, col: str, ddl: str):
 
 
 def init_db():
+    DATA_DIR.mkdir(parents=True, exist_ok=True)
     conn = get_conn()
+    conn.execute("PRAGMA journal_mode=WAL;")
     cur = conn.cursor()
     cur.executescript(
         """
@@ -191,8 +196,20 @@ def init_db():
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
 
+        CREATE TABLE IF NOT EXISTS app_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, id);
+        CREATE INDEX IF NOT EXISTS idx_chat_members_user ON chat_members(user_id);
+        CREATE INDEX IF NOT EXISTS idx_follows_following ON follows(following_id);
+        CREATE INDEX IF NOT EXISTS idx_post_comments_post ON post_comments(post_id);
+        CREATE INDEX IF NOT EXISTS idx_post_bookmarks_user ON post_bookmarks(user_id, created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_posts_user ON posts(user_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_posts_created ON posts(created_at DESC);
+        CREATE INDEX IF NOT EXISTS idx_chats_linked ON chats(linked_user_id);
+        CREATE INDEX IF NOT EXISTS idx_notes_exp ON notes(expires_at);
         CREATE INDEX IF NOT EXISTS idx_stories_exp ON stories(expires_at);
         """
     )
@@ -208,31 +225,33 @@ def init_db():
     _ensure_column(cur, "messages", "is_deleted", "INTEGER DEFAULT 0")
     _ensure_column(cur, "messages", "forwarded_from", "TEXT DEFAULT ''")
 
-    # Ensure existing seed channel is linked to Alex's profile & seed a Close Friend + Carousel post if not yet done
-    alex_row = cur.execute("SELECT id FROM users WHERE username='alex_quki'").fetchone()
-    mira_row = cur.execute("SELECT id FROM users WHERE username='mira_wave'").fetchone()
-    if alex_row:
-        cur.execute(
-            "UPDATE chats SET linked_user_id=? WHERE type='channel' AND created_by=? AND linked_user_id IS NULL",
-            (alex_row["id"], alex_row["id"]),
-        )
-        if mira_row:
+    # Run one-time v3 seed upgrade only once (never overwrite user changes on restarts!)
+    migrated_v3 = cur.execute("SELECT 1 FROM app_meta WHERE key='seed_v3_migrated'").fetchone()
+    if not migrated_v3:
+        alex_row = cur.execute("SELECT id FROM users WHERE username='alex_quki'").fetchone()
+        mira_row = cur.execute("SELECT id FROM users WHERE username='mira_wave'").fetchone()
+        if alex_row:
             cur.execute(
-                "INSERT OR IGNORE INTO close_friends(user_id, friend_id, created_at) VALUES (?,?,?)",
-                (alex_row["id"], mira_row["id"], int(time.time())),
+                "UPDATE chats SET linked_user_id=? WHERE type='channel' AND created_by=? AND linked_user_id IS NULL",
+                (alex_row["id"], alex_row["id"]),
             )
-            cur.execute(
-                "INSERT OR IGNORE INTO close_friends(user_id, friend_id, created_at) VALUES (?,?,?)",
-                (mira_row["id"], alex_row["id"], int(time.time())),
-            )
-        # Upgrade first post into a 2-slide carousel if still empty media_items
-        first_post = cur.execute("SELECT id, media_url, media_items FROM posts ORDER BY id ASC LIMIT 1").fetchone()
-        if first_post and (not first_post["media_items"] or first_post["media_items"] == "[]"):
-            items = json.dumps([
-                {"url": first_post["media_url"], "type": "image"},
-                {"url": "/uploads/seed/post_brutalist.jpg", "type": "image"},
-            ])
-            cur.execute("UPDATE posts SET media_items=? WHERE id=?", (items, first_post["id"]))
+            if mira_row:
+                cur.execute(
+                    "INSERT OR IGNORE INTO close_friends(user_id, friend_id, created_at) VALUES (?,?,?)",
+                    (alex_row["id"], mira_row["id"], int(time.time())),
+                )
+                cur.execute(
+                    "INSERT OR IGNORE INTO close_friends(user_id, friend_id, created_at) VALUES (?,?,?)",
+                    (mira_row["id"], alex_row["id"], int(time.time())),
+                )
+            first_post = cur.execute("SELECT id, media_url, media_items FROM posts ORDER BY id ASC LIMIT 1").fetchone()
+            if first_post and (not first_post["media_items"] or first_post["media_items"] == "[]"):
+                items = json.dumps([
+                    {"url": first_post["media_url"], "type": "image"},
+                    {"url": "/uploads/seed/post_brutalist.jpg", "type": "image"},
+                ])
+                cur.execute("UPDATE posts SET media_items=? WHERE id=?", (items, first_post["id"]))
+        cur.execute("INSERT OR IGNORE INTO app_meta(key, value) VALUES ('seed_v3_migrated', '1')")
 
     conn.commit()
 
