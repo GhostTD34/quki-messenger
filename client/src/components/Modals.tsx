@@ -63,17 +63,17 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       aria-label={title}
       className={`fixed inset-0 z-50 flex justify-center ${
         drawer
-          ? 'bg-black/35 items-end p-0 sm:px-4'
-          : 'bg-black/70 backdrop-blur-sm items-end sm:items-center p-0 sm:p-4'
+          ? 'bg-black/30 backdrop-blur-sm items-end p-0 sm:px-4'
+          : 'bg-black/55 backdrop-blur-md items-end sm:items-center p-0 sm:p-4'
       }`}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
         className={`w-full ${maxWidth} ${
-          drawer ? 'max-h-[58dvh] rounded-t-2xl' : 'max-h-[90dvh] rounded-t-2xl sm:rounded-2xl'
-        } bg-tg-sidebar border-t sm:border border-tg-border shadow-2xl flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]`}
+          drawer ? 'max-h-[58dvh] rounded-t-3xl' : 'max-h-[90dvh] rounded-t-3xl sm:rounded-3xl'
+        } glass-modal flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]`}
       >
-        <div className="h-12 px-4 border-b border-tg-border flex items-center justify-between shrink-0">
+        <div className="h-12 px-4 border-b border-black/5 dark:border-white/10 flex items-center justify-between shrink-0">
           <span className="text-[15px] font-semibold text-tg-text truncate">{title}</span>
           <button
             type="button"
@@ -133,9 +133,9 @@ export const QuickCreateModal: React.FC<{
             onClose();
             onClick();
           }}
-          className="w-full flex items-center gap-3 p-3 rounded-xl hover:bg-tg-hover border border-tg-border/60 text-left transition-colors"
+          className="w-full flex items-center gap-3 p-3 rounded-2xl glass-card hover:brightness-105 text-left transition"
         >
-          <div className="w-10 h-10 rounded-xl bg-tg-surface border border-tg-border flex items-center justify-center text-tg-text shrink-0">
+          <div className="w-10 h-10 rounded-xl glass-btn flex items-center justify-center text-tg-text shrink-0">
             <Icon className="w-5 h-5" />
           </div>
           <div className="min-w-0">
@@ -236,7 +236,7 @@ export const NotePreviewModal: React.FC<{
       >
         <img src={note.user.avatar_url} alt="" className="w-16 h-16 object-cover" />
       </button>
-      <div className="px-4 py-3 rounded-2xl bg-tg-surface border border-tg-border text-[15px] text-tg-text w-full">
+      <div className="px-4 py-3 rounded-2xl glass-card text-[15px] text-tg-text w-full">
         <span className="mr-1.5">{note.mood_emoji}</span>
         {note.text}
       </div>
@@ -250,7 +250,7 @@ export const NotePreviewModal: React.FC<{
             onClose();
             onStartDm(note.user.id);
           }}
-          className="h-9 rounded-xl bg-tg-accent hover:bg-tg-accentHover text-white text-[13px] font-medium"
+          className="h-9 rounded-xl glass-btn-accent hover:brightness-105 text-[13px] font-medium"
         >
           Написать
         </button>
@@ -260,7 +260,7 @@ export const NotePreviewModal: React.FC<{
             onClose();
             onOpenProfile(note.user.username);
           }}
-          className="h-9 rounded-xl bg-tg-surface hover:bg-tg-hover border border-tg-border text-tg-text text-[13px] font-medium"
+          className="h-9 rounded-xl glass-btn hover:brightness-105 text-tg-text text-[13px] font-medium"
         >
           Профиль
         </button>
@@ -321,7 +321,7 @@ export const GroupInfoModal: React.FC<{
         <button
           type="button"
           onClick={toggleLink}
-          className="w-full h-9 rounded-xl bg-tg-surface hover:bg-tg-hover border border-tg-border text-[13px] font-medium text-tg-text"
+          className="w-full h-9 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text"
         >
           {isLinked ? 'Отвязать канал от профиля' : 'Показать канал в моём профиле'}
         </button>
@@ -417,7 +417,7 @@ export const ForwardMessageModal: React.FC<{
                   </div>
                 </div>
               </div>
-              <span className="h-7 px-3 rounded-lg bg-tg-accent text-white text-[12px] font-medium flex items-center">
+              <span className="h-7 px-3 rounded-lg glass-btn-accent text-[12px] font-medium flex items-center">
                 {busyId === c.id ? '...' : 'Переслать'}
               </span>
             </button>
@@ -511,13 +511,13 @@ export const NewChatModal: React.FC<{
             value={title}
             onChange={(e) => setTitle(e.target.value)}
             placeholder={mode === 'channel' ? 'Название канала' : 'Название группы'}
-            className="w-full h-10 px-3 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-text focus:outline-none focus:border-tg-accent"
+            className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
           />
           <input
             value={desc}
             onChange={(e) => setDesc(e.target.value)}
             placeholder="Описание (необязательно)"
-            className="w-full h-10 px-3 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-text focus:outline-none focus:border-tg-accent"
+            className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
           />
           {mode === 'channel' && (
             <label className="flex items-center gap-2 text-[13px] text-tg-text cursor-pointer">
@@ -579,7 +579,7 @@ export const NewChatModal: React.FC<{
           type="button"
           disabled={busy}
           onClick={createGroup}
-          className="w-full h-10 rounded-xl bg-tg-accent hover:bg-tg-accentHover text-white font-medium text-[13.5px] disabled:opacity-60"
+          className="w-full h-10 rounded-xl glass-btn-accent hover:brightness-105 font-medium text-[13.5px] disabled:opacity-60"
         >
           Создать
         </button>
@@ -687,13 +687,13 @@ export const CreatePostModal: React.FC<{
         value={caption}
         onChange={(e) => setCaption(e.target.value)}
         placeholder="Добавьте подпись..."
-        className="w-full p-3 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-text focus:outline-none focus:border-tg-accent resize-none"
+        className="w-full p-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none resize-none"
       />
       <input
         value={location}
         onChange={(e) => setLocation(e.target.value)}
         placeholder="Местоположение (необязательно)"
-        className="w-full h-10 px-3 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-text focus:outline-none focus:border-tg-accent"
+        className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
       />
 
       {ownedChannels.length > 0 && (
@@ -702,7 +702,7 @@ export const CreatePostModal: React.FC<{
           <select
             value={crosspostChannelId}
             onChange={(e) => setCrosspostChannelId(e.target.value)}
-            className="h-9 px-2.5 rounded-lg bg-tg-surface border border-tg-border text-tg-text focus:outline-none"
+            className="h-9 px-2.5 rounded-lg glass-input text-tg-text focus:outline-none"
           >
             <option value="">Не дублировать</option>
             {ownedChannels.map((c) => (
@@ -718,7 +718,7 @@ export const CreatePostModal: React.FC<{
         type="button"
         disabled={busy}
         onClick={submit}
-        className="w-full h-10 rounded-xl bg-tg-accent hover:bg-tg-accentHover text-white font-medium text-[13.5px] disabled:opacity-60"
+        className="w-full h-10 rounded-xl glass-btn-accent hover:brightness-105 font-medium text-[13.5px] disabled:opacity-60"
       >
         Опубликовать{files.length > 1 ? ` (${files.length})` : ''}
       </button>
@@ -797,7 +797,7 @@ export const CreateStoryModal: React.FC<{
         onChange={(e) => setCaption(e.target.value)}
         placeholder="Подпись (необязательно)"
         maxLength={180}
-        className="w-full h-10 px-3 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-text focus:outline-none focus:border-tg-accent"
+        className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
       />
       <button
         type="button"
@@ -805,7 +805,7 @@ export const CreateStoryModal: React.FC<{
         className={`w-full h-10 px-3 rounded-xl border flex items-center justify-between text-[13px] font-medium transition-colors ${
           closeFriendsOnly
             ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-600 dark:text-emerald-400'
-            : 'bg-tg-surface border-tg-border text-tg-muted'
+            : 'glass-btn text-tg-muted'
         }`}
       >
         <span className="inline-flex items-center gap-2">
@@ -818,7 +818,7 @@ export const CreateStoryModal: React.FC<{
         type="button"
         disabled={busy}
         onClick={submit}
-        className="w-full h-10 rounded-xl bg-tg-accent hover:bg-tg-accentHover text-white font-medium text-[13.5px] disabled:opacity-60"
+        className="w-full h-10 rounded-xl glass-btn-accent hover:brightness-105 font-medium text-[13.5px] disabled:opacity-60"
       >
         Опубликовать сторис
       </button>
@@ -877,7 +877,7 @@ export const NoteModal: React.FC<{
             type="button"
             onClick={() => setEmoji(em)}
             className={`w-9 h-9 rounded-lg border text-[16px] ${
-              emoji === em ? 'border-tg-accent bg-tg-accent/15' : 'border-tg-border bg-tg-surface'
+              emoji === em ? 'border-tg-accent bg-tg-accent/15' : 'glass-btn'
             }`}
           >
             {em}
@@ -889,7 +889,7 @@ export const NoteModal: React.FC<{
         onChange={(e) => setText(e.target.value)}
         maxLength={70}
         placeholder="Чем заняты?"
-        className="w-full h-10 px-3 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-text focus:outline-none focus:border-tg-accent"
+        className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
       />
       <button
         type="button"
@@ -897,7 +897,7 @@ export const NoteModal: React.FC<{
         className={`w-full h-9 px-3 rounded-xl border flex items-center justify-between text-[12.5px] font-medium transition-colors ${
           cfOnly
             ? 'bg-emerald-500/15 border-emerald-500/60 text-emerald-600 dark:text-emerald-400'
-            : 'bg-tg-surface border-tg-border text-tg-muted'
+            : 'glass-btn text-tg-muted'
         }`}
       >
         <span className="inline-flex items-center gap-2">
@@ -911,7 +911,7 @@ export const NoteModal: React.FC<{
           type="button"
           disabled={busy}
           onClick={save}
-          className="flex-1 h-10 rounded-xl bg-tg-accent hover:bg-tg-accentHover text-white font-medium text-[13.5px] disabled:opacity-60"
+          className="flex-1 h-10 rounded-xl glass-btn-accent hover:brightness-105 font-medium text-[13.5px] disabled:opacity-60"
         >
           Сохранить
         </button>
@@ -920,7 +920,7 @@ export const NoteModal: React.FC<{
             type="button"
             disabled={busy}
             onClick={remove}
-            className="h-10 px-4 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-muted hover:text-tg-text disabled:opacity-60"
+            className="h-10 px-4 rounded-xl glass-btn text-[13.5px] text-tg-muted hover:text-tg-text disabled:opacity-60"
           >
             Удалить
           </button>
@@ -1010,19 +1010,19 @@ export const CommentsModal: React.FC<{
         )}
       </div>
 
-      <form onSubmit={submit} className="flex items-center gap-2 pt-2 border-t border-tg-border">
+      <form onSubmit={submit} className="flex items-center gap-2 pt-2 border-t border-black/5 dark:border-white/10">
         <input
           value={text}
           aria-label="Написать комментарий"
           onChange={(e) => setText(e.target.value)}
           placeholder="Комментарий..."
-          className="flex-1 h-9 px-3 rounded-xl bg-tg-surface border border-tg-border text-[13px] text-tg-text focus:outline-none focus:border-tg-accent"
+          className="flex-1 h-9 px-3 rounded-xl glass-input text-[13px] text-tg-text focus:outline-none"
         />
         <button
           type="submit"
           disabled={busy || !text.trim()}
           aria-label="Отправить"
-          className="w-9 h-9 rounded-xl bg-tg-accent hover:bg-tg-accentHover text-white flex items-center justify-center shrink-0 disabled:opacity-50"
+          className="w-9 h-9 rounded-xl glass-btn-accent hover:brightness-105 flex items-center justify-center shrink-0 disabled:opacity-50"
         >
           <Send className="w-4 h-4" />
         </button>
@@ -1096,7 +1096,7 @@ export const SharePostModal: React.FC<{
                     </div>
                   </div>
                 </div>
-                <span className="h-7 px-3 rounded-lg bg-tg-accent text-white text-[12px] font-medium flex items-center">
+                <span className="h-7 px-3 rounded-lg glass-btn-accent text-[12px] font-medium flex items-center">
                   {busyId === c.id ? '...' : 'Отправить'}
                 </span>
               </button>
@@ -1151,7 +1151,7 @@ export const EditProfileModal: React.FC<{
     <ModalShell title="Редактировать профиль" onClose={onClose}>
       <div className="flex items-center gap-4">
         <img src={avPreview} alt="" className="w-16 h-16 rounded-full object-cover" />
-        <label className="h-8 px-3 rounded-lg bg-tg-surface hover:bg-tg-hover border border-tg-border text-[13px] font-medium text-tg-text flex items-center cursor-pointer">
+        <label className="h-8 px-3 rounded-lg glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text flex items-center cursor-pointer">
           Сменить фото
           <input
             type="file"
@@ -1174,20 +1174,20 @@ export const EditProfileModal: React.FC<{
         value={displayName}
         onChange={(e) => setDisplayName(e.target.value)}
         placeholder="Имя"
-        className="w-full h-10 px-3 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-text focus:outline-none focus:border-tg-accent"
+        className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
       />
       <textarea
         rows={3}
         value={bio}
         onChange={(e) => setBio(e.target.value)}
         placeholder="О себе"
-        className="w-full p-3 rounded-xl bg-tg-surface border border-tg-border text-[13.5px] text-tg-text focus:outline-none focus:border-tg-accent resize-none"
+        className="w-full p-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none resize-none"
       />
       <button
         type="button"
         disabled={busy}
         onClick={save}
-        className="w-full h-10 rounded-xl bg-tg-accent hover:bg-tg-accentHover text-white font-medium text-[13.5px] disabled:opacity-60"
+        className="w-full h-10 rounded-xl glass-btn-accent hover:brightness-105 font-medium text-[13.5px] disabled:opacity-60"
       >
         Сохранить
       </button>

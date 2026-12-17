@@ -159,9 +159,15 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
   const isLongCaption = (post.caption || '').length > 130;
 
   return (
-    <article className={compact ? '' : 'pb-5 mb-4 border-b border-tg-border'}>
+    <article
+      className={
+        compact
+          ? ''
+          : 'glass-card rounded-2xl p-3 sm:p-4 mb-4 mx-2.5 sm:mx-0'
+      }
+    >
       {!compact && (
-        <div className="flex items-center justify-between py-2.5 px-3.5 sm:px-0 relative">
+        <div className="flex items-center justify-between pb-2.5 relative">
           <div className="flex items-center gap-2.5 min-w-0">
             <button
               type="button"
@@ -215,7 +221,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
           {menuOpen && (
             <>
               <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-3 sm:right-0 top-11 z-30 w-48 bg-tg-sidebar border border-tg-border rounded-xl shadow-xl py-1 overflow-hidden text-[13px]">
+              <div className="absolute right-0 top-11 z-30 w-48 glass-popover rounded-2xl py-1 overflow-hidden text-[13px]">
                 {post.author.id !== me.id && (
                   <button
                     type="button"
@@ -266,13 +272,9 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
       {/* Media / Multi-Slide Carousel */}
       <div
         onClick={handleMediaTap}
-        className={`relative w-full bg-black overflow-hidden select-none ${
+        className={`relative w-full bg-black overflow-hidden select-none rounded-xl border border-black/10 dark:border-white/10 ${
           currentMedia.type === 'image' ? 'cursor-pointer' : ''
-        } ${
-          compact
-            ? 'rounded-lg border border-tg-border max-h-[460px]'
-            : 'sm:rounded-[4px] sm:border border-tg-border max-h-[585px]'
-        }`}
+        } ${compact ? 'max-h-[460px]' : 'max-h-[585px]'}`}
       >
         {currentMedia.type === 'video' ? (
           <video
@@ -293,7 +295,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
         {/* Carousel Controls */}
         {items.length > 1 && (
           <>
-            <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full bg-black/60 backdrop-blur-sm text-white text-[11.5px] font-medium pointer-events-none">
+            <span className="absolute top-3 right-3 px-2.5 py-0.5 rounded-full glass-dark-pill text-white text-[11.5px] font-medium pointer-events-none">
               {slideIdx + 1}/{items.length}
             </span>
             {slideIdx > 0 && (
@@ -304,7 +306,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                   e.stopPropagation();
                   setSlideIdx((i) => Math.max(0, i - 1));
                 }}
-                className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center transition"
+                className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full glass-dark-pill hover:bg-black/70 text-white flex items-center justify-center transition"
               >
                 <ChevronLeft className="w-4 h-4" />
               </button>
@@ -317,12 +319,12 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                   e.stopPropagation();
                   setSlideIdx((i) => Math.min(items.length - 1, i + 1));
                 }}
-                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/50 hover:bg-black/70 text-white flex items-center justify-center transition"
+                className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full glass-dark-pill hover:bg-black/70 text-white flex items-center justify-center transition"
               >
                 <ChevronRight className="w-4 h-4" />
               </button>
             )}
-            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2 py-1 rounded-full bg-black/35 backdrop-blur-sm">
+            <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-dark-pill">
               {items.map((_, i) => (
                 <button
                   key={i}
@@ -349,7 +351,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
       </div>
 
       {/* Action Bar */}
-      <div className={`flex items-center justify-between pt-3 pb-2 ${compact ? '' : 'px-3.5 sm:px-0'}`}>
+      <div className="flex items-center justify-between pt-3 pb-2">
         <div className="flex items-center gap-4">
           <button
             type="button"
@@ -399,7 +401,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
       </div>
 
       {/* Likes, Caption & Quick Comment */}
-      <div className={`space-y-1.5 text-[13.5px] ${compact ? '' : 'px-3.5 sm:px-0'}`}>
+      <div className="space-y-1.5 text-[13.5px]">
         <div className="font-semibold text-tg-text">
           {post.likes_count}{' '}
           {ruPlural(post.likes_count, [
@@ -509,26 +511,29 @@ export const FeedView: React.FC<FeedProps> = ({
   onToast,
 }) => {
   return (
-    <section className="flex-1 min-h-0 overflow-y-auto bg-tg-feedBg">
-      {/* Crisp Minimal Top Bar with For You / Following switcher */}
-      <header className="sticky top-0 z-10 h-[54px] px-4 bg-tg-feedBg md:bg-tg-feedBg/95 md:backdrop-blur-md border-b border-tg-border">
+    <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
+      {/* Frosted Liquid Glass Top Bar with segmented For You / Following pill */}
+      <header className="sticky top-0 z-10 h-[56px] px-4 glass-bar border-b">
         <div className="max-w-[470px] mx-auto h-full flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
+          <div className="inline-flex items-center p-1 rounded-full glass-input gap-1">
             <button
               type="button"
               onClick={() => onFeedModeChange('feed')}
-              className={`text-[15.5px] font-semibold tracking-tight transition-colors ${
-                feedMode === 'feed' ? 'text-tg-text' : 'text-tg-muted hover:text-tg-text'
+              className={`px-3 py-1 rounded-full text-[13.5px] font-semibold tracking-tight transition-all ${
+                feedMode === 'feed'
+                  ? 'glass-btn text-tg-text shadow-sm'
+                  : 'text-tg-muted hover:text-tg-text'
               }`}
             >
               Для вас
             </button>
-            <span className="text-tg-border">|</span>
             <button
               type="button"
               onClick={() => onFeedModeChange('following')}
-              className={`text-[15.5px] font-semibold tracking-tight transition-colors ${
-                feedMode === 'following' ? 'text-tg-text' : 'text-tg-muted hover:text-tg-text'
+              className={`px-3 py-1 rounded-full text-[13.5px] font-semibold tracking-tight transition-all ${
+                feedMode === 'following'
+                  ? 'glass-btn text-tg-text shadow-sm'
+                  : 'text-tg-muted hover:text-tg-text'
               }`}
             >
               Подписки
@@ -541,7 +546,7 @@ export const FeedView: React.FC<FeedProps> = ({
               onClick={onOpenExplore}
               aria-label="Поиск и Обзор"
               title="Поиск людей и публикаций"
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full bg-tg-surface hover:bg-tg-hover border border-tg-border text-[13px] text-tg-muted hover:text-tg-text transition-colors"
+              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full glass-btn hover:brightness-105 text-[13px] text-tg-muted hover:text-tg-text transition"
             >
               <Search className="w-3.5 h-3.5" />
               <span className="hidden xs:inline sm:inline">Поиск</span>
@@ -551,7 +556,7 @@ export const FeedView: React.FC<FeedProps> = ({
               onClick={onToggleTheme}
               aria-label={dark ? 'Светлая тема' : 'Тёмная тема'}
               title={dark ? 'Светлая тема' : 'Тёмная тема'}
-              className="w-8 h-8 rounded-full bg-tg-surface hover:bg-tg-hover border border-tg-border flex items-center justify-center text-tg-muted hover:text-tg-text transition-colors"
+              className="w-8 h-8 rounded-full glass-btn hover:brightness-105 flex items-center justify-center text-tg-muted hover:text-tg-text transition"
             >
               {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
@@ -559,7 +564,7 @@ export const FeedView: React.FC<FeedProps> = ({
         </div>
       </header>
 
-      <div className="max-w-[470px] mx-auto sm:px-4 pb-8">
+      <div className="max-w-[470px] mx-auto sm:px-4 pb-24">
         <StoriesStrip
           me={me}
           storyGroups={storyGroups}
@@ -572,7 +577,7 @@ export const FeedView: React.FC<FeedProps> = ({
           onOpenProfile={onOpenProfile}
         />
 
-        <div className="pt-2">
+        <div className="pt-3">
           {posts.length === 0 ? (
             <div className="py-24 text-center text-[13.5px] text-tg-muted">
               {feedMode === 'following'

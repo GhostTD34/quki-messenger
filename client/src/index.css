@@ -3,49 +3,79 @@
 @tailwind utilities;
 
 :root {
-  --tg-bg: 232 237 242;
-  --tg-feed-bg: 255 255 255;
+  --tg-bg: 234 240 248;
+  --tg-feed-bg: 238 243 250;
   --tg-sidebar: 255 255 255;
-  --tg-surface: 244 244 246;
-  --tg-hover: rgba(0, 0, 0, 0.045);
-  --tg-border: 219 219 219;
+  --tg-surface: 244 247 252;
+  --tg-hover: rgba(15, 23, 42, 0.045);
+  --tg-border: 214 222 234;
   --tg-text: 17 17 17;
-  --tg-muted: 105 110 117;
-  --tg-subtle: 148 154 162;
+  --tg-muted: 96 104 118;
+  --tg-subtle: 140 148 162;
   --tg-active-row: 51 144 236;
-  --tg-bubble-out: 238 255 222;
+  --tg-bubble-out: 224 249 214;
   --tg-bubble-out-text: #111111;
   --tg-bubble-in: 255 255 255;
-  --tg-tick-read: #4FAE4E;
-  --tg-quote-out-bg: rgba(79, 174, 78, 0.14);
-  --tg-quote-out-border: #4FAE4E;
-  --tg-quote-out-name: #2E7D32;
+  --tg-tick-read: #34A853;
+  --tg-quote-out-bg: rgba(52, 168, 83, 0.13);
+  --tg-quote-out-border: #34A853;
+  --tg-quote-out-name: #1E7E34;
   --tg-quote-in-bg: rgba(51, 144, 236, 0.1);
-  --tg-rx-bg: rgba(0, 0, 0, 0.06);
-  --tg-rx-out-bg: rgba(79, 174, 78, 0.16);
+  --tg-rx-bg: rgba(15, 23, 42, 0.06);
+  --tg-rx-out-bg: rgba(52, 168, 83, 0.16);
+
+  /* Light Liquid Glass tokens */
+  --glass-bar-bg: rgba(255, 255, 255, 0.66);
+  --glass-sidebar-bg: rgba(255, 255, 255, 0.62);
+  --glass-dock-bg: rgba(255, 255, 255, 0.74);
+  --glass-modal-bg: rgba(255, 255, 255, 0.80);
+  --glass-popover-bg: rgba(255, 255, 255, 0.84);
+  --glass-card-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.56));
+  --glass-input-bg: rgba(255, 255, 255, 0.62);
+  --glass-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.58));
+  --glass-border: rgba(255, 255, 255, 0.75);
+  --glass-stroke: rgba(15, 23, 42, 0.08);
+  --glass-highlight: rgba(255, 255, 255, 0.92);
+  --glass-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.12);
+  --glass-card-shadow: 0 6px 20px -8px rgba(15, 23, 42, 0.10);
 }
 
 html.dark {
-  --tg-bg: 14 14 14;
-  --tg-feed-bg: 10 10 10;
-  --tg-sidebar: 24 24 24;
-  --tg-surface: 34 34 36;
-  --tg-hover: rgba(255, 255, 255, 0.06);
-  --tg-border: 38 38 40;
-  --tg-text: 245 245 245;
-  --tg-muted: 142 142 147;
-  --tg-subtle: 104 104 110;
+  --tg-bg: 8 10 16;
+  --tg-feed-bg: 8 10 16;
+  --tg-sidebar: 20 23 32;
+  --tg-surface: 30 34 46;
+  --tg-hover: rgba(255, 255, 255, 0.065);
+  --tg-border: 42 48 64;
+  --tg-text: 245 247 250;
+  --tg-muted: 150 156 172;
+  --tg-subtle: 108 114 130;
   --tg-active-row: 43 82 120;
   --tg-bubble-out: 43 82 120;
   --tg-bubble-out-text: #FFFFFF;
-  --tg-bubble-in: 33 33 35;
+  --tg-bubble-in: 30 34 46;
   --tg-tick-read: #6CC1FF;
-  --tg-quote-out-bg: rgba(0, 0, 0, 0.22);
+  --tg-quote-out-bg: rgba(0, 0, 0, 0.24);
   --tg-quote-out-border: #7BC2FF;
   --tg-quote-out-name: #8ECEFF;
-  --tg-quote-in-bg: rgba(255, 255, 255, 0.06);
+  --tg-quote-in-bg: rgba(255, 255, 255, 0.065);
   --tg-rx-bg: rgba(255, 255, 255, 0.09);
-  --tg-rx-out-bg: rgba(0, 0, 0, 0.22);
+  --tg-rx-out-bg: rgba(0, 0, 0, 0.24);
+
+  /* Dark Liquid Glass tokens */
+  --glass-bar-bg: rgba(18, 21, 30, 0.62);
+  --glass-sidebar-bg: rgba(16, 19, 27, 0.64);
+  --glass-dock-bg: rgba(22, 25, 36, 0.68);
+  --glass-modal-bg: rgba(20, 23, 33, 0.76);
+  --glass-popover-bg: rgba(24, 28, 40, 0.80);
+  --glass-card-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
+  --glass-input-bg: rgba(255, 255, 255, 0.065);
+  --glass-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.05));
+  --glass-border: rgba(255, 255, 255, 0.13);
+  --glass-stroke: rgba(255, 255, 255, 0.11);
+  --glass-highlight: rgba(255, 255, 255, 0.22);
+  --glass-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.55);
+  --glass-card-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.28);
 }
 
 html,
@@ -79,36 +109,181 @@ body,
   scrollbar-width: none;
 }
 
-/* Subtle Telegram wallpaper texture (desktop only for silky 60fps mobile scroll) */
-.tg-wallpaper {
+/* ==================== LIQUID GLASS SYSTEM ==================== */
+
+/* Static ambient depth canvas so frosted glass refracts real color underneath with 0% scroll cost */
+.quki-ambient {
   background-color: rgb(var(--tg-bg));
+  background-image:
+    radial-gradient(circle at 12% 10%, rgba(51, 144, 236, 0.22), transparent 44%),
+    radial-gradient(circle at 88% 86%, rgba(124, 58, 237, 0.18), transparent 46%),
+    radial-gradient(circle at 52% 0%, rgba(34, 211, 238, 0.12), transparent 42%);
+}
+
+html.dark .quki-ambient {
+  background-color: rgb(var(--tg-bg));
+  background-image:
+    radial-gradient(circle at 14% 12%, rgba(51, 144, 236, 0.20), transparent 45%),
+    radial-gradient(circle at 86% 88%, rgba(109, 40, 217, 0.18), transparent 48%),
+    radial-gradient(circle at 50% -5%, rgba(14, 165, 233, 0.14), transparent 42%);
+}
+
+/* Chat ambient light canvas (desktop adds fine dot matrix) */
+.tg-wallpaper {
+  background-color: transparent;
+  background-image:
+    radial-gradient(circle at 80% 15%, rgba(51, 144, 236, 0.14), transparent 48%),
+    radial-gradient(circle at 18% 85%, rgba(124, 58, 237, 0.12), transparent 50%);
 }
 @media (min-width: 768px) {
   .tg-wallpaper {
-    background-image: radial-gradient(rgba(255, 255, 255, 0.032) 1px, transparent 1px);
-    background-size: 22px 22px;
+    background-image:
+      radial-gradient(rgba(255, 255, 255, 0.036) 1px, transparent 1px),
+      radial-gradient(circle at 80% 15%, rgba(51, 144, 236, 0.14), transparent 48%),
+      radial-gradient(circle at 18% 85%, rgba(124, 58, 237, 0.12), transparent 50%);
+    background-size: 22px 22px, 100% 100%, 100% 100%;
   }
   html:not(.dark) .tg-wallpaper {
-    background-image: radial-gradient(rgba(0, 0, 0, 0.05) 1px, transparent 1px);
+    background-image:
+      radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px),
+      radial-gradient(circle at 80% 15%, rgba(51, 144, 236, 0.14), transparent 48%),
+      radial-gradient(circle at 18% 85%, rgba(124, 58, 237, 0.10), transparent 50%);
+    background-size: 22px 22px, 100% 100%, 100% 100%;
   }
 }
 
-/* Calm solid Telegram outgoing bubble themes */
+/* Real frosted backdrop-filter ONLY on fixed/sticky chrome & floating overlays (3-5 layers max) */
+.glass-sidebar {
+  background: var(--glass-sidebar-bg);
+  backdrop-filter: blur(18px) saturate(175%);
+  -webkit-backdrop-filter: blur(18px) saturate(175%);
+  border-right: 1px solid var(--glass-stroke);
+  box-shadow: inset -1px 0 0 var(--glass-highlight);
+}
+
+.glass-bar {
+  background: var(--glass-bar-bg);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border-color: var(--glass-stroke);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+.glass-dock {
+  background: var(--glass-dock-bg);
+  backdrop-filter: blur(20px) saturate(190%);
+  -webkit-backdrop-filter: blur(20px) saturate(190%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+}
+
+.glass-modal {
+  background: var(--glass-modal-bg);
+  backdrop-filter: blur(24px) saturate(185%);
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 24px 60px -12px rgba(0, 0, 0, 0.45);
+}
+
+.glass-popover,
+.glass-pill {
+  background: var(--glass-popover-bg);
+  backdrop-filter: blur(18px) saturate(180%);
+  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  border: 1px solid var(--glass-border);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+}
+
+.glass-dark-pill {
+  background: rgba(16, 18, 26, 0.52);
+  backdrop-filter: blur(16px) saturate(180%);
+  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 10px 28px -8px rgba(0, 0, 0, 0.5);
+}
+
+/* Zero-blur specular glass for scrolling cards & chat bubbles (60fps on iPhone & Android!) */
+.glass-card {
+  background: var(--glass-card-bg);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-card-shadow);
+}
+
+.glass-bubble-out {
+  background: linear-gradient(145deg, rgb(var(--tg-bubble-out) / 0.90), rgb(var(--tg-bubble-out) / 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.68);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 14px -4px rgba(15, 23, 42, 0.08);
+}
+
+html.dark .glass-bubble-out {
+  background: linear-gradient(145deg, rgb(var(--tg-bubble-out) / 0.88), rgb(var(--tg-bubble-out) / 0.70));
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 14px -4px rgba(0, 0, 0, 0.26);
+}
+
+.glass-bubble-in {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.68));
+  border: 1px solid rgba(15, 23, 42, 0.07);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 14px -4px rgba(15, 23, 42, 0.07);
+}
+
+html.dark .glass-bubble-in {
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.05));
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 14px -4px rgba(0, 0, 0, 0.28);
+}
+
+.glass-input {
+  background: var(--glass-input-bg);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 -1px 0 var(--glass-highlight);
+  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+}
+
+.glass-input:focus,
+.glass-input:focus-within {
+  border-color: rgba(51, 144, 236, 0.65);
+  box-shadow:
+    inset 0 1px 2px rgba(0, 0, 0, 0.06),
+    inset 0 -1px 0 var(--glass-highlight),
+    0 0 0 3px rgba(51, 144, 236, 0.16);
+}
+
+.glass-btn {
+  background: var(--glass-btn-bg);
+  border: 1px solid var(--glass-stroke);
+  box-shadow: inset 0 1px 0 var(--glass-highlight);
+}
+
+.glass-btn-accent {
+  background: linear-gradient(180deg, #4DA6FF 0%, #2780DB 100%);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 6px 18px -4px rgba(51, 144, 236, 0.48);
+  color: #FFFFFF;
+}
+
+.glass-row-active {
+  background: linear-gradient(135deg, rgba(51, 144, 236, 0.88), rgba(36, 107, 204, 0.74));
+  border: 1px solid rgba(255, 255, 255, 0.26);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 8px 20px -6px rgba(51, 144, 236, 0.45);
+}
+
+/* Calm Telegram outgoing bubble themes (feed RGB triplets cleanly into glass-bubble-out) */
 html.dark .chat-theme-obsidian { --tg-bubble-out: 43 82 120; --tg-bubble-out-text: #FFFFFF; }
 html.dark .chat-theme-neon     { --tg-bubble-out: 90 78 158; --tg-bubble-out-text: #FFFFFF; }
 html.dark .chat-theme-aurora   { --tg-bubble-out: 34 84 68; --tg-bubble-out-text: #FFFFFF; }
 html.dark .chat-theme-sunset   { --tg-bubble-out: 54 54 58; --tg-bubble-out-text: #FFFFFF; }
 
 html:not(.dark) .chat-theme-obsidian {
-  --tg-bubble-out: 238 255 222;
+  --tg-bubble-out: 224 249 214;
   --tg-bubble-out-text: #111111;
-  --tg-tick-read: #4FAE4E;
-  --tg-quote-out-bg: rgba(79, 174, 78, 0.14);
-  --tg-quote-out-border: #4FAE4E;
-  --tg-quote-out-name: #2E7D32;
+  --tg-tick-read: #34A853;
+  --tg-quote-out-bg: rgba(52, 168, 83, 0.13);
+  --tg-quote-out-border: #34A853;
+  --tg-quote-out-name: #1E7E34;
 }
 html:not(.dark) .chat-theme-neon {
-  --tg-bubble-out: 237 233 254;
+  --tg-bubble-out: 233 226 255;
   --tg-bubble-out-text: #111111;
   --tg-tick-read: #6D28D9;
   --tg-quote-out-bg: rgba(109, 40, 217, 0.1);
@@ -116,7 +291,7 @@ html:not(.dark) .chat-theme-neon {
   --tg-quote-out-name: #5B21B6;
 }
 html:not(.dark) .chat-theme-aurora {
-  --tg-bubble-out: 220 252 231;
+  --tg-bubble-out: 214 250 228;
   --tg-bubble-out-text: #111111;
   --tg-tick-read: #059669;
   --tg-quote-out-bg: rgba(5, 150, 105, 0.12);
@@ -124,7 +299,7 @@ html:not(.dark) .chat-theme-aurora {
   --tg-quote-out-name: #047857;
 }
 html:not(.dark) .chat-theme-sunset {
-  --tg-bubble-out: 229 231 235;
+  --tg-bubble-out: 228 232 238;
   --tg-bubble-out-text: #111111;
   --tg-tick-read: #4B5563;
   --tg-quote-out-bg: rgba(0, 0, 0, 0.06);

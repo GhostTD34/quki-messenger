@@ -107,7 +107,7 @@ export const ProfileView: React.FC<Props> = ({
 
   if (loading || !data) {
     return (
-      <section className="flex-1 min-h-0 bg-tg-feedBg p-6">
+      <section className="flex-1 min-h-0 bg-transparent p-6">
         <div className="max-w-[780px] mx-auto animate-pulse space-y-6">
           <div className="flex items-center gap-6">
             <div className="w-24 h-24 rounded-full bg-tg-surface" />
@@ -174,9 +174,9 @@ export const ProfileView: React.FC<Props> = ({
   const followingCount = profile.following_count ?? 0;
 
   return (
-    <section className="flex-1 min-h-0 overflow-y-auto bg-tg-feedBg">
-      {/* Top Bar */}
-      <header className="sticky top-0 z-10 h-12 px-4 bg-tg-feedBg md:bg-tg-feedBg/95 md:backdrop-blur-md border-b border-tg-border">
+    <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
+      {/* Liquid Glass Top Bar */}
+      <header className="sticky top-0 z-10 h-[52px] px-4 glass-bar border-b">
         <div className="max-w-[780px] mx-auto h-full flex items-center justify-between relative">
           <div className="flex items-center gap-2 min-w-0">
             {!profile.is_me && (
@@ -221,7 +221,7 @@ export const ProfileView: React.FC<Props> = ({
           {menuOpen && profile.is_me && (
             <>
               <div className="fixed inset-0 z-20" onClick={() => setMenuOpen(false)} />
-              <div className="absolute right-0 top-11 z-30 w-52 bg-tg-sidebar border border-tg-border rounded-xl shadow-xl py-1 text-[13px] overflow-hidden">
+              <div className="absolute right-0 top-12 z-30 w-52 glass-popover rounded-2xl py-1 text-[13px] overflow-hidden">
                 <button
                   type="button"
                   onClick={() => {
@@ -269,9 +269,9 @@ export const ProfileView: React.FC<Props> = ({
         </div>
       </header>
 
-      <div className="max-w-[780px] mx-auto sm:px-5 pt-5 sm:pt-7 pb-10">
-        {/* Profile Header */}
-        <div className="px-4 sm:px-0 pb-6">
+      <div className="max-w-[780px] mx-auto sm:px-5 pt-4 sm:pt-6 pb-24">
+        {/* Liquid Glass Profile Header Card */}
+        <div className="glass-card rounded-2xl p-4 sm:p-6 mx-3 sm:mx-0 mb-4">
           <div className="flex items-center gap-5 sm:gap-11">
             <button
               type="button"
@@ -328,14 +328,14 @@ export const ProfileView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => onEditProfile(profile, load)}
-                      className="h-8 px-3.5 rounded-lg bg-tg-surface hover:bg-tg-hover border border-tg-border text-[13px] font-medium text-tg-text"
+                      className="h-8 px-3.5 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text"
                     >
                       Редактировать профиль
                     </button>
                     <button
                       type="button"
                       onClick={onOpenCloseFriends}
-                      className="h-8 px-3 rounded-lg bg-tg-surface hover:bg-tg-hover border border-tg-border text-[13px] font-medium text-tg-text inline-flex items-center gap-1.5"
+                      className="h-8 px-3 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text inline-flex items-center gap-1.5"
                     >
                       <Star className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500" /> Близкие
                     </button>
@@ -345,10 +345,10 @@ export const ProfileView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={toggleFollow}
-                      className={`h-8 px-4 rounded-lg text-[13px] font-medium transition-colors ${
+                      className={`h-8 px-4 rounded-xl text-[13px] font-medium transition ${
                         profile.following
-                          ? 'bg-tg-surface text-tg-text border border-tg-border hover:bg-tg-hover'
-                          : 'bg-tg-accent text-white hover:bg-tg-accentHover'
+                          ? 'glass-btn text-tg-text hover:brightness-105'
+                          : 'glass-btn-accent hover:brightness-105'
                       }`}
                     >
                       {profile.following ? 'Вы подписаны' : 'Подписаться'}
@@ -356,7 +356,7 @@ export const ProfileView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => onStartDm(profile.id)}
-                      className="h-8 px-3.5 rounded-lg bg-tg-surface hover:bg-tg-hover border border-tg-border text-[13px] font-medium text-tg-text inline-flex items-center gap-1.5"
+                      className="h-8 px-3.5 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text inline-flex items-center gap-1.5"
                     >
                       <Send className="w-3.5 h-3.5" /> Написать
                     </button>
@@ -364,10 +364,10 @@ export const ProfileView: React.FC<Props> = ({
                       type="button"
                       onClick={toggleCloseFriend}
                       title={profile.is_close_friend ? 'В близких друзьях' : 'Добавить в близкие друзья'}
-                      className={`h-8 w-8 rounded-lg border flex items-center justify-center transition-colors ${
+                      className={`h-8 w-8 rounded-xl border flex items-center justify-center transition ${
                         profile.is_close_friend
                           ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-500'
-                          : 'bg-tg-surface border-tg-border text-tg-muted hover:text-tg-text'
+                          : 'glass-btn text-tg-muted hover:text-tg-text'
                       }`}
                     >
                       <Star className={`w-4 h-4 ${profile.is_close_friend ? 'fill-emerald-500' : ''}`} />
@@ -417,14 +417,14 @@ export const ProfileView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => onEditProfile(profile, load)}
-                  className="h-9 rounded-lg bg-tg-surface hover:bg-tg-hover border border-tg-border text-[13px] font-medium text-tg-text"
+                  className="h-9 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text"
                 >
                   Редактировать
                 </button>
                 <button
                   type="button"
                   onClick={onOpenCloseFriends}
-                  className="h-9 rounded-lg bg-tg-surface hover:bg-tg-hover border border-tg-border text-[13px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
+                  className="h-9 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
                 >
                   <Star className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500" /> Близкие
                 </button>
@@ -434,10 +434,10 @@ export const ProfileView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={toggleFollow}
-                  className={`flex-1 h-9 rounded-lg text-[13px] font-medium ${
+                  className={`flex-1 h-9 rounded-xl text-[13px] font-medium ${
                     profile.following
-                      ? 'bg-tg-surface text-tg-text border border-tg-border'
-                      : 'bg-tg-accent text-white'
+                      ? 'glass-btn text-tg-text'
+                      : 'glass-btn-accent'
                   }`}
                 >
                   {profile.following ? 'Вы подписаны' : 'Подписаться'}
@@ -445,7 +445,7 @@ export const ProfileView: React.FC<Props> = ({
                 <button
                   type="button"
                   onClick={() => onStartDm(profile.id)}
-                  className="flex-1 h-9 rounded-lg bg-tg-surface border border-tg-border text-[13px] font-medium text-tg-text"
+                  className="flex-1 h-9 rounded-xl glass-btn text-[13px] font-medium text-tg-text"
                 >
                   Написать
                 </button>
@@ -453,10 +453,10 @@ export const ProfileView: React.FC<Props> = ({
                   type="button"
                   onClick={toggleCloseFriend}
                   aria-label="Близкие друзья"
-                  className={`w-9 h-9 rounded-lg border flex items-center justify-center shrink-0 ${
+                  className={`w-9 h-9 rounded-xl border flex items-center justify-center shrink-0 ${
                     profile.is_close_friend
                       ? 'bg-emerald-500/15 border-emerald-500/50 text-emerald-500'
-                      : 'bg-tg-surface border-tg-border text-tg-muted'
+                      : 'glass-btn text-tg-muted'
                   }`}
                 >
                   <Star className={`w-4 h-4 ${profile.is_close_friend ? 'fill-emerald-500' : ''}`} />
@@ -467,7 +467,7 @@ export const ProfileView: React.FC<Props> = ({
         </div>
 
         {/* Hairline Top-Indicator Tabs: Публикации · Канал · Сохранённое */}
-        <div className="border-t border-tg-border flex items-center justify-center gap-8 sm:gap-10 mb-[2px]">
+        <div className="border-t border-black/5 dark:border-white/10 flex items-center justify-center gap-8 sm:gap-10 mb-2">
           <button
             type="button"
             onClick={() => setTab('posts')}
@@ -511,8 +511,8 @@ export const ProfileView: React.FC<Props> = ({
 
         {/* Channel Tab (Channel-to-Profile Sync!) */}
         {tab === 'channel' && linked_channel ? (
-          <div className="px-4 sm:px-0 pt-4 space-y-4">
-            <div className="p-4 rounded-2xl bg-tg-sidebar border border-tg-border flex flex-wrap items-center justify-between gap-3">
+          <div className="px-3 sm:px-0 pt-2 space-y-4">
+            <div className="p-4 rounded-2xl glass-card flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="w-11 h-11 rounded-full bg-[#2B5278] text-white flex items-center justify-center shrink-0">
                   <Megaphone className="w-5 h-5" />
@@ -529,7 +529,7 @@ export const ProfileView: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={() => joinAndOpenChannel(linked_channel)}
-                className="h-9 px-4 rounded-xl bg-tg-accent hover:bg-tg-accentHover text-white text-[13px] font-medium"
+                className="h-9 px-4 rounded-xl glass-btn-accent hover:brightness-105 text-[13px] font-medium"
               >
                 {linked_channel.is_member ? 'Открыть в чатах' : 'Подписаться и открыть'}
               </button>
@@ -539,7 +539,7 @@ export const ProfileView: React.FC<Props> = ({
               {linked_channel.messages.map((m) => (
                 <div
                   key={m.id}
-                  className="p-4 rounded-2xl bg-tg-sidebar border border-tg-border space-y-2"
+                  className="p-4 rounded-2xl glass-card space-y-2"
                 >
                   {m.media_url && m.kind === 'image' && (
                     <img
@@ -563,7 +563,7 @@ export const ProfileView: React.FC<Props> = ({
             {tab === 'saved' ? 'Нет сохранённых публикаций' : 'Пока нет публикаций'}
           </div>
         ) : (
-          <div className="grid grid-cols-3 gap-[2px] sm:gap-[3px]">
+          <div className="grid grid-cols-3 gap-1.5 sm:gap-2 px-3 sm:px-0">
             {list.map((p) => {
               const isCarousel = (p.media_items?.length || 0) > 1;
               return (
@@ -572,7 +572,7 @@ export const ProfileView: React.FC<Props> = ({
                   type="button"
                   aria-label={p.caption || `Публикация @${profile.username}`}
                   onClick={() => onOpenPostModal(p)}
-                  className="group relative aspect-square bg-tg-surface overflow-hidden"
+                  className="group relative aspect-square rounded-lg sm:rounded-xl bg-black/10 dark:bg-white/5 border border-black/5 dark:border-white/10 overflow-hidden"
                 >
                   {p.media_type === 'video' ? (
                     <>

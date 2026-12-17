@@ -53,9 +53,9 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
   };
 
   return (
-    <div className="h-full w-full overflow-y-auto bg-tg-bg flex flex-col p-5">
-      <div className="w-full max-w-[360px] mx-auto my-auto flex flex-col items-center py-4">
-        <div className="p-0.5 rounded-[20px] ring-1 ring-black/10 dark:ring-white/15 shadow-lg mb-5">
+    <div className="h-full w-full overflow-y-auto quki-ambient flex flex-col p-4 sm:p-5">
+      <div className="w-full max-w-[390px] mx-auto my-auto glass-modal rounded-3xl p-6 flex flex-col items-center">
+        <div className="p-1 rounded-[22px] glass-card mb-4">
           <QukiLogo size={72} className="rounded-[18px]" />
         </div>
 
@@ -64,15 +64,15 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
           Чаты как в Telegram · Лента как в Instagram
         </p>
 
-        {/* Minimal underline tabs */}
-        <div className="w-full grid grid-cols-2 border-b border-tg-border mt-6 mb-5">
+        {/* Frosted Segmented Tabs */}
+        <div className="w-full p-1 rounded-xl glass-input grid grid-cols-2 gap-1 mt-6 mb-5">
           <button
             type="button"
             onClick={() => setMode('login')}
-            className={`pb-2.5 text-[14px] font-medium transition-colors border-b-2 ${
+            className={`py-2 text-[13.5px] font-medium rounded-lg transition-all ${
               mode === 'login'
-                ? 'border-tg-accent text-tg-text'
-                : 'border-transparent text-tg-muted hover:text-tg-text'
+                ? 'glass-btn text-tg-text shadow-sm'
+                : 'text-tg-muted hover:text-tg-text'
             }`}
           >
             Вход
@@ -80,10 +80,10 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
           <button
             type="button"
             onClick={() => setMode('register')}
-            className={`pb-2.5 text-[14px] font-medium transition-colors border-b-2 ${
+            className={`py-2 text-[13.5px] font-medium rounded-lg transition-all ${
               mode === 'register'
-                ? 'border-tg-accent text-tg-text'
-                : 'border-transparent text-tg-muted hover:text-tg-text'
+                ? 'glass-btn text-tg-text shadow-sm'
+                : 'text-tg-muted hover:text-tg-text'
             }`}
           >
             Регистрация
@@ -98,7 +98,7 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
             onChange={(e) => setUsername(e.target.value)}
             required
             autoComplete="username"
-            className="w-full h-11 px-3.5 rounded-xl bg-tg-surface border border-tg-border text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none focus:border-tg-accent transition-colors"
+            className="w-full h-11 px-3.5 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
           />
           {mode === 'register' && (
             <input
@@ -107,7 +107,7 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
               value={displayName}
               onChange={(e) => setDisplayName(e.target.value)}
               required
-              className="w-full h-11 px-3.5 rounded-xl bg-tg-surface border border-tg-border text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none focus:border-tg-accent transition-colors"
+              className="w-full h-11 px-3.5 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
             />
           )}
           <input
@@ -117,12 +117,12 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
             onChange={(e) => setPassword(e.target.value)}
             required
             autoComplete={mode === 'register' ? 'new-password' : 'current-password'}
-            className="w-full h-11 px-3.5 rounded-xl bg-tg-surface border border-tg-border text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none focus:border-tg-accent transition-colors"
+            className="w-full h-11 px-3.5 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
           />
           <button
             type="submit"
             disabled={loading}
-            className="w-full h-11 rounded-xl bg-tg-accent hover:bg-tg-accentHover active:scale-[0.99] text-white font-medium text-[14px] transition disabled:opacity-60"
+            className="w-full h-11 rounded-xl glass-btn-accent hover:brightness-105 active:scale-[0.99] font-medium text-[14px] transition disabled:opacity-60"
           >
             {mode === 'login' ? 'Продолжить' : 'Создать аккаунт'}
           </button>
@@ -131,11 +131,11 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
         {demoAccounts.length > 0 && (
           <div className="w-full mt-7">
             <div className="flex items-center gap-3 mb-3">
-              <div className="h-px flex-1 bg-tg-border" />
+              <div className="h-px flex-1 bg-black/10 dark:bg-white/10" />
               <span className="text-[11px] uppercase tracking-wider text-tg-subtle">
                 Быстрый вход
               </span>
-              <div className="h-px flex-1 bg-tg-border" />
+              <div className="h-px flex-1 bg-black/10 dark:bg-white/10" />
             </div>
 
             <div className="grid grid-cols-2 gap-2">
@@ -145,12 +145,12 @@ export const AuthScreen: React.FC<Props> = ({ demoAccounts, onAuthenticated, onT
                   type="button"
                   disabled={loading}
                   onClick={() => quickLogin(acc.username)}
-                  className="flex items-center gap-2.5 p-2 rounded-xl bg-tg-sidebar hover:bg-tg-surface border border-tg-border text-left transition-colors"
+                  className="flex items-center gap-2.5 p-2 rounded-xl glass-card hover:brightness-105 text-left transition-all active:scale-[0.98]"
                 >
                   <img
                     src={acc.avatar_url}
                     alt=""
-                    className="w-8 h-8 rounded-full object-cover shrink-0"
+                    className="w-8 h-8 rounded-full object-cover shrink-0 ring-1 ring-white/20"
                   />
                   <div className="min-w-0">
                     <div className="text-[12.5px] font-medium text-tg-text truncate flex items-center gap-1">

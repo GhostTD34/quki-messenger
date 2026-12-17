@@ -115,19 +115,19 @@ export const ChatSidebar: React.FC<Props> = ({
   });
 
   return (
-    <aside className="w-full md:w-[356px] lg:w-[372px] shrink-0 h-full bg-tg-sidebar border-r border-tg-border flex flex-col relative select-none">
+    <aside className="w-full md:w-[356px] lg:w-[372px] shrink-0 h-full glass-sidebar flex flex-col relative select-none">
       {/* Telegram Top Bar */}
       <div className="h-[54px] px-3 flex items-center gap-2 shrink-0">
         <button
           type="button"
           onClick={() => setMenuOpen((v) => !v)}
           aria-label="Меню"
-          className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors shrink-0"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
         >
           {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
         </button>
 
-        <div className="flex-1 h-9 rounded-full bg-tg-surface border border-transparent focus-within:border-tg-accent/70 flex items-center gap-2 px-3 transition-colors">
+        <div className="flex-1 h-9 rounded-full glass-input flex items-center gap-2 px-3">
           <Search className="w-4 h-4 text-tg-subtle shrink-0" />
           <input
             type="text"
@@ -154,17 +154,17 @@ export const ChatSidebar: React.FC<Props> = ({
           onClick={onNewChat}
           aria-label="Новый чат"
           title="Новый чат / Группа / Канал"
-          className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors shrink-0"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
         >
           <SquarePen className="w-[18px] h-[18px]" />
         </button>
       </div>
 
-      {/* Click-outside Backdrop + Minimal Telegram Menu */}
+      {/* Click-outside Backdrop + Liquid Glass Telegram Menu */}
       {menuOpen && (
         <>
           <div className="fixed inset-0 z-30" onClick={() => setMenuOpen(false)} />
-          <div className="absolute top-[52px] left-3 w-[256px] bg-tg-sidebar border border-tg-border rounded-xl shadow-2xl z-40 py-1.5 overflow-hidden">
+          <div className="absolute top-[54px] left-3 w-[256px] glass-popover rounded-2xl z-40 py-1.5 overflow-hidden">
             <button
               type="button"
               onClick={() => {
@@ -249,8 +249,8 @@ export const ChatSidebar: React.FC<Props> = ({
         onOpenProfile={onOpenProfile}
       />
 
-      {/* Telegram Folder Tabs with Unread Counters */}
-      <div className="flex items-center px-2 border-b border-tg-border shrink-0">
+      {/* Liquid Glass Folder Pills with Unread Counters */}
+      <div className="flex items-center gap-1 px-2.5 py-1.5 border-b border-black/5 dark:border-white/10 shrink-0">
         {FOLDERS.map((f) => {
           const active = folder === f.id;
           const cnt = f.id === 'all' ? 0 : unreadByFolder(f.id);
@@ -259,8 +259,10 @@ export const ChatSidebar: React.FC<Props> = ({
               key={f.id}
               type="button"
               onClick={() => onFolderChange(f.id)}
-              className={`flex-1 py-2.5 text-[13px] font-medium relative transition-colors flex items-center justify-center gap-1 ${
-                active ? 'text-tg-accent' : 'text-tg-muted hover:text-tg-text'
+              className={`flex-1 py-1.5 rounded-lg text-[12.5px] font-medium relative transition-all flex items-center justify-center gap-1 ${
+                active
+                  ? 'glass-btn text-tg-accent shadow-sm'
+                  : 'text-tg-muted hover:text-tg-text hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
               }`}
             >
               <span>{f.label}</span>
@@ -272,9 +274,6 @@ export const ChatSidebar: React.FC<Props> = ({
                 >
                   {cnt}
                 </span>
-              )}
-              {active && (
-                <span className="absolute bottom-0 left-3 right-3 h-[2px] rounded-full bg-tg-accent" />
               )}
             </button>
           );
@@ -304,10 +303,10 @@ export const ChatSidebar: React.FC<Props> = ({
                 key={chat.id}
                 type="button"
                 onClick={() => onSelectChat(chat.id)}
-                className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-xl text-left transition-colors ${
+                className={`w-full flex items-center gap-3 px-2.5 py-2 rounded-2xl text-left transition-all border ${
                   isSelected
-                    ? 'bg-tg-activeRow text-white'
-                    : 'hover:bg-tg-hover text-tg-text'
+                    ? 'glass-row-active text-white'
+                    : 'border-transparent hover:bg-tg-hover text-tg-text'
                 }`}
               >
                 <div className="relative shrink-0">
@@ -439,8 +438,8 @@ export const ChatSidebar: React.FC<Props> = ({
         )}
       </div>
 
-      {/* Telegram-Mode Bottom Tab Bar (clicking Лента or Клипы morphs the entire shell!) */}
-      <nav className="min-h-[54px] pb-[env(safe-area-inset-bottom)] border-t border-tg-border bg-tg-sidebar grid grid-cols-4 shrink-0">
+      {/* Telegram-Mode Frosted Glass Bottom Tab Bar */}
+      <nav className="min-h-[56px] pb-[env(safe-area-inset-bottom)] border-t glass-bar grid grid-cols-4 shrink-0 px-2">
         {[
           { id: 'chats' as MainTab, label: 'Чаты', Icon: MessageCircle, badge: totalUnread },
           { id: 'feed' as MainTab, label: 'Лента', Icon: ImageIcon, badge: 0 },
@@ -457,10 +456,14 @@ export const ChatSidebar: React.FC<Props> = ({
                 active ? 'text-tg-accent' : 'text-tg-muted hover:text-tg-text'
               }`}
             >
-              <div className="relative">
+              <div
+                className={`relative px-3.5 py-1 rounded-full transition-colors ${
+                  active ? 'bg-tg-accent/15' : ''
+                }`}
+              >
                 <Icon className="w-[20px] h-[20px]" strokeWidth={active ? 2.2 : 1.8} />
                 {badge > 0 && (
-                  <span className="absolute -top-1.5 -right-2.5 min-w-[16px] h-[16px] px-1 rounded-full bg-tg-accent text-white text-[10px] font-semibold flex items-center justify-center">
+                  <span className="absolute -top-0.5 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-tg-accent text-white text-[10px] font-semibold flex items-center justify-center shadow-sm">
                     {badge}
                   </span>
                 )}

@@ -124,7 +124,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
       className="fixed inset-0 z-[65] bg-[#08080A]/96 backdrop-blur-xl flex flex-col text-white"
     >
       {/* Top Bar */}
-      <header className="h-14 px-4 border-b border-white/10 flex items-center justify-between shrink-0">
+      <header className="h-14 px-4 bg-white/[0.04] backdrop-blur-xl border-b border-white/12 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-full bg-tg-accent/20 text-tg-accent flex items-center justify-center shrink-0">
             <Tv className="w-4 h-4" />
@@ -143,7 +143,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
           type="button"
           onClick={handleClose}
           aria-label="Выйти из совместного просмотра"
-          className="h-8 px-3 rounded-full bg-white/10 hover:bg-white/20 text-[12.5px] font-medium inline-flex items-center gap-1.5"
+          className="h-8 px-3 rounded-full glass-dark-pill hover:bg-white/15 text-[12.5px] font-medium inline-flex items-center gap-1.5"
         >
           <X className="w-4 h-4" /> Закрыть
         </button>
@@ -202,7 +202,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
               disabled={idx === 0}
               onClick={() => broadcastSync(Math.max(0, idx - 1), false)}
               aria-label="Предыдущий Qukis"
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 flex items-center justify-center"
+              className="w-10 h-10 rounded-full glass-dark-pill hover:bg-white/15 disabled:opacity-30 flex items-center justify-center"
             >
               <ChevronUp className="w-5 h-5" />
             </button>
@@ -210,7 +210,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
               type="button"
               onClick={() => broadcastSync(idx, !paused)}
               aria-label={paused ? 'Продолжить' : 'Пауза'}
-              className="w-10 h-10 rounded-full bg-tg-accent hover:bg-tg-accentHover flex items-center justify-center"
+              className="w-10 h-10 rounded-full glass-btn-accent hover:brightness-105 flex items-center justify-center"
             >
               {paused ? <Play className="w-4 h-4 fill-white" /> : <Pause className="w-4 h-4 fill-white" />}
             </button>
@@ -219,15 +219,15 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
               disabled={idx >= posts.length - 1}
               onClick={() => broadcastSync(Math.min(posts.length - 1, idx + 1), false)}
               aria-label="Следующий Qukis"
-              className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 flex items-center justify-center"
+              className="w-10 h-10 rounded-full glass-dark-pill hover:bg-white/15 disabled:opacity-30 flex items-center justify-center"
             >
               <ChevronDown className="w-5 h-5" />
             </button>
           </div>
         </div>
 
-        {/* Live Mini-Chat Sidebar */}
-        <aside className="h-[240px] md:h-full md:w-[340px] shrink-0 border-t md:border-t-0 md:border-l border-white/10 bg-[#141418] flex flex-col">
+        {/* Live Mini-Chat Frosted Glass Sidebar */}
+        <aside className="h-[240px] md:h-full md:w-[340px] shrink-0 border-t md:border-t-0 md:border-l border-white/12 bg-white/[0.04] backdrop-blur-xl flex flex-col">
           {/* Quick Sync Reactions */}
           <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between">
             <span className="text-[12px] text-white/60">Живые реакции:</span>
@@ -237,7 +237,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
                   key={em}
                   type="button"
                   onClick={() => sendReaction(em)}
-                  className="w-8 h-8 rounded-full bg-white/10 hover:bg-white/20 text-[16px] transition"
+                  className="w-8 h-8 rounded-full glass-dark-pill hover:bg-white/20 text-[16px] transition"
                 >
                   {em}
                 </button>
@@ -263,12 +263,12 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
               value={msgText}
               onChange={(e) => setMsgText(e.target.value)}
               placeholder="Написать в чат..."
-              className="flex-1 h-9 px-3 rounded-full bg-white/10 text-[13px] text-white placeholder:text-white/50 focus:outline-none"
+              className="flex-1 h-9 px-3 rounded-full glass-dark-pill text-[13px] text-white placeholder:text-white/50 focus:outline-none"
             />
             <button
               type="submit"
               aria-label="Отправить"
-              className="w-9 h-9 rounded-full bg-tg-accent hover:bg-tg-accentHover flex items-center justify-center shrink-0"
+              className="w-9 h-9 rounded-full glass-btn-accent hover:brightness-105 flex items-center justify-center shrink-0"
             >
               <Send className="w-4 h-4" />
             </button>

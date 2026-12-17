@@ -64,17 +64,17 @@ export const StoriesStrip: React.FC<Props> = ({
     <div
       className={`flex items-end gap-2.5 overflow-x-auto no-scrollbar shrink-0 ${
         isFeed
-          ? 'px-3 sm:px-2 pt-3 pb-3 border-b border-tg-border'
-          : 'px-3 pt-3 pb-2.5 border-b border-tg-border'
+          ? 'px-3 sm:px-2 pt-3 pb-3 border-b border-black/5 dark:border-white/10'
+          : 'px-3 pt-3 pb-2.5 border-b border-black/5 dark:border-white/10'
       }`}
     >
-      {/* Current User + Authentic 2-Line Instagram Note Bubble */}
+      {/* Current User + Liquid Glass 2-Line Instagram Note Bubble */}
       <div className={`flex flex-col items-center ${colWidth} shrink-0 relative`}>
         <button
           type="button"
           onClick={onEditNote}
           title={myNote ? `${myNote.mood_emoji} ${myNote.text}` : 'Поставить заметку на 24ч'}
-          className="relative mb-1 z-10 w-full px-2 py-1 rounded-2xl bg-tg-surface border border-tg-border shadow-sm text-[10.5px] leading-[1.2] text-tg-text text-center hover:border-tg-accent transition-colors"
+          className="relative mb-1 z-10 w-full px-2 py-1 rounded-2xl glass-card text-[10.5px] leading-[1.2] text-tg-text text-center hover:border-tg-accent transition-colors"
         >
           <span className="line-clamp-2 break-words">
             {myNote ? `${myNote.mood_emoji} ${myNote.text}` : 'Заметка...'}
@@ -128,8 +128,8 @@ export const StoriesStrip: React.FC<Props> = ({
               type="button"
               onClick={() => onInspectNote(item.note!)}
               title={item.note.text}
-              className={`relative mb-1 z-10 w-full px-2 py-1 rounded-2xl bg-tg-surface border shadow-sm text-[10.5px] leading-[1.2] text-tg-text text-center hover:border-tg-accent transition-colors ${
-                item.note.close_friends_only ? 'border-emerald-500/70' : 'border-tg-border'
+              className={`relative mb-1 z-10 w-full px-2 py-1 rounded-2xl glass-card text-[10.5px] leading-[1.2] text-tg-text text-center hover:border-tg-accent transition-colors ${
+                item.note.close_friends_only ? '!border-emerald-500/70' : ''
               }`}
             >
               <span className="line-clamp-2 break-words">

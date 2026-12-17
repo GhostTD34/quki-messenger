@@ -176,12 +176,12 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
         type="button"
         onClick={goPrev}
         aria-label="Предыдущая сторис"
-        className="hidden sm:flex w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center mr-4 transition"
+        className="hidden sm:flex w-10 h-10 rounded-full glass-dark-pill hover:bg-white/15 text-white items-center justify-center mr-4 transition"
       >
         <ChevronLeft className="w-6 h-6" />
       </button>
 
-      <div className="relative w-full h-full sm:max-w-[395px] sm:h-[min(88dvh,720px)] sm:rounded-2xl overflow-hidden bg-[#111] flex flex-col shadow-2xl sm:border sm:border-white/10">
+      <div className="relative w-full h-full sm:max-w-[395px] sm:h-[min(88dvh,720px)] sm:rounded-3xl overflow-hidden bg-[#111] flex flex-col shadow-2xl sm:border sm:border-white/15">
         {story.media_type === 'video' ? (
           <video
             ref={videoRef}
@@ -237,7 +237,7 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
                   onClick={handleDeleteStory}
                   aria-label="Удалить сторис"
                   title="Удалить сторис"
-                  className="w-8 h-8 rounded-full bg-black/45 hover:bg-rose-600/80 flex items-center justify-center transition"
+                  className="w-8 h-8 rounded-full glass-dark-pill hover:bg-rose-600/80 flex items-center justify-center transition"
                 >
                   <Trash2 className="w-4 h-4" />
                 </button>
@@ -247,7 +247,7 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
                   type="button"
                   onClick={() => setMuted((m) => !m)}
                   aria-label={muted ? 'Включить звук' : 'Выключить звук'}
-                  className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 flex items-center justify-center"
+                  className="w-8 h-8 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center"
                 >
                   {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
                 </button>
@@ -256,7 +256,7 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
                 type="button"
                 onClick={onClose}
                 aria-label="Закрыть сторис"
-                className="w-8 h-8 rounded-full bg-black/45 hover:bg-black/65 flex items-center justify-center"
+                className="w-8 h-8 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -301,7 +301,7 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
                     key={em}
                     type="button"
                     onClick={() => sendReply(em)}
-                    className="w-9 h-9 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-sm text-[18px] transition"
+                    className="w-9 h-9 rounded-full glass-dark-pill hover:bg-white/20 text-[18px] transition active:scale-90"
                   >
                     {em}
                   </button>
@@ -322,16 +322,16 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
                   onBlur={() => setPaused(false)}
                   onChange={(e) => setReply(e.target.value)}
                   placeholder="Ответить на сторис..."
-                  className="flex-1 h-10 px-4 rounded-full bg-white/15 border border-white/25 text-[13.5px] placeholder:text-white/75 focus:outline-none focus:border-white/50"
+                  className="flex-1 h-10 px-4 rounded-full glass-dark-pill text-[13.5px] placeholder:text-white/75 focus:outline-none focus:border-white/50"
                 />
                 <button
                   type="submit"
                   disabled={!reply.trim()}
                   aria-label="Отправить ответ"
-                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition-colors ${
+                  className={`w-10 h-10 rounded-full flex items-center justify-center shrink-0 transition ${
                     reply.trim()
-                      ? 'bg-tg-accent text-white'
-                      : 'bg-white/15 text-white/50 cursor-default'
+                      ? 'glass-btn-accent'
+                      : 'glass-dark-pill text-white/50 cursor-default'
                   }`}
                 >
                   <Send className="w-4 h-4" />
@@ -351,7 +351,7 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
         type="button"
         onClick={goNext}
         aria-label="Следующая сторис"
-        className="hidden sm:flex w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 text-white items-center justify-center ml-4 transition"
+        className="hidden sm:flex w-10 h-10 rounded-full glass-dark-pill hover:bg-white/15 text-white items-center justify-center ml-4 transition"
       >
         <ChevronRight className="w-6 h-6" />
       </button>

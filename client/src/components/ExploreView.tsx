@@ -67,19 +67,19 @@ export const ExploreView: React.FC<Props> = ({
     : posts;
 
   return (
-    <section className="flex-1 min-h-0 overflow-y-auto bg-tg-feedBg">
-      <header className="sticky top-0 z-10 h-[54px] px-4 bg-tg-feedBg md:bg-tg-feedBg/95 md:backdrop-blur-md border-b border-tg-border">
+    <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
+      <header className="sticky top-0 z-10 h-[56px] px-4 glass-bar border-b">
         <div className="max-w-[900px] mx-auto h-full flex items-center gap-3">
           <button
             type="button"
             onClick={onBackToFeed}
             aria-label="Назад к ленте"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
 
-          <div className="flex-1 h-9 rounded-full bg-tg-surface border border-tg-border flex items-center gap-2 px-3.5">
+          <div className="flex-1 h-9 rounded-full glass-input flex items-center gap-2 px-3.5">
             <Search className="w-4 h-4 text-tg-subtle shrink-0" />
             <input
               type="text"
@@ -103,7 +103,7 @@ export const ExploreView: React.FC<Props> = ({
         </div>
       </header>
 
-      <div className="max-w-[900px] mx-auto px-3 sm:px-4 pt-4 pb-10 space-y-5">
+      <div className="max-w-[900px] mx-auto px-3 sm:px-4 pt-4 pb-24 space-y-5">
         {people.length > 0 && (
           <div>
             <h2 className="text-[12px] font-medium uppercase tracking-wider text-tg-muted mb-2.5 px-1">
@@ -113,7 +113,7 @@ export const ExploreView: React.FC<Props> = ({
               {people.map((u) => (
                 <div
                   key={u.id}
-                  className="w-[164px] shrink-0 p-3 rounded-xl bg-tg-sidebar border border-tg-border flex flex-col items-center text-center gap-1.5"
+                  className="w-[164px] shrink-0 p-3 rounded-2xl glass-card flex flex-col items-center text-center gap-1.5"
                 >
                   <button
                     type="button"
@@ -135,10 +135,10 @@ export const ExploreView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => toggleFollow(u)}
-                      className={`flex-1 h-8 rounded-lg text-[12px] font-medium transition-colors ${
+                      className={`flex-1 h-8 rounded-xl text-[12px] font-medium transition ${
                         u.following
-                          ? 'bg-tg-surface text-tg-muted hover:text-tg-text border border-tg-border'
-                          : 'bg-tg-accent text-white hover:bg-tg-accentHover'
+                          ? 'glass-btn text-tg-muted hover:text-tg-text'
+                          : 'glass-btn-accent hover:brightness-105'
                       }`}
                     >
                       {u.following ? 'Читаю' : 'Читать'}
@@ -148,7 +148,7 @@ export const ExploreView: React.FC<Props> = ({
                       onClick={() => onStartDm(u.id)}
                       aria-label={`Написать ${u.display_name}`}
                       title="Написать"
-                      className="h-8 px-2.5 rounded-lg bg-tg-surface hover:bg-tg-hover border border-tg-border text-[12px] text-tg-text"
+                      className="h-8 px-2.5 rounded-xl glass-btn hover:brightness-105 text-[12px] text-tg-text"
                     >
                       Чат
                     </button>
@@ -166,14 +166,14 @@ export const ExploreView: React.FC<Props> = ({
           {filteredPosts.length === 0 ? (
             <div className="py-12 text-center text-[13px] text-tg-muted">Ничего не найдено</div>
           ) : (
-            <div className="grid grid-cols-3 gap-[2px] sm:gap-[3px]">
+            <div className="grid grid-cols-3 gap-1.5 sm:gap-2">
               {filteredPosts.map((p) => (
                 <button
                   key={p.id}
                   type="button"
                   aria-label={p.caption || `Публикация @${p.author.username}`}
                   onClick={() => onOpenPostModal(p)}
-                  className="group relative aspect-square bg-tg-surface overflow-hidden"
+                  className="group relative aspect-square rounded-lg sm:rounded-xl bg-black/10 dark:bg-white/5 border border-black/5 dark:border-white/10 overflow-hidden"
                 >
                   {p.media_type === 'video' ? (
                     <>

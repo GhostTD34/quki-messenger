@@ -1448,6 +1448,18 @@ export const CallOverlay: React.FC<Props> = ({
         }`}
       />
 
+      {/* Ambient sapphire/violet Liquid Glass glow during audio / ringing */}
+      {!showAnyRemoteVideo && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-0"
+          style={{
+            backgroundImage:
+              'radial-gradient(circle at 30% 25%, rgba(51,144,236,0.24), transparent 46%), radial-gradient(circle at 75% 75%, rgba(124,58,237,0.22), transparent 48%)',
+          }}
+        />
+      )}
+
       {/* Subtle readability vignettes when video is live */}
       {showAnyRemoteVideo && (
         <>
@@ -1470,11 +1482,11 @@ export const CallOverlay: React.FC<Props> = ({
       {/* Top Info */}
       {showAnyRemoteVideo ? (
         <div className="relative z-10 w-full flex items-center justify-between pt-[env(safe-area-inset-top)]">
-          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full bg-black/45 border border-white/15">
+          <div className="flex items-center gap-2.5 px-3 py-1.5 rounded-full glass-dark-pill">
             <img
               src={session.peer.avatar_url}
               alt=""
-              className="w-8 h-8 rounded-full object-cover border border-white/20"
+              className="w-8 h-8 rounded-full object-cover border border-white/25"
             />
             <div className="leading-tight pr-1">
               <div className="text-[14px] font-semibold truncate max-w-[160px] sm:max-w-[240px]">
@@ -1496,8 +1508,8 @@ export const CallOverlay: React.FC<Props> = ({
                 onClick={togglePip}
                 aria-label="Картинка в картинке"
                 title="Картинка в картинке"
-                className={`w-9 h-9 rounded-full flex items-center justify-center border border-white/15 transition ${
-                  inPip ? 'bg-white text-black' : 'bg-black/45 text-white hover:bg-black/65'
+                className={`w-9 h-9 rounded-full flex items-center justify-center transition ${
+                  inPip ? 'bg-white text-black' : 'glass-dark-pill text-white hover:bg-white/15'
                 }`}
               >
                 <PictureInPicture2 className="w-4 h-4" />
@@ -1507,7 +1519,7 @@ export const CallOverlay: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={unlockAudio}
-                className="h-9 px-3.5 rounded-full bg-tg-accent text-white text-[12.5px] font-medium inline-flex items-center gap-1.5"
+                className="h-9 px-3.5 rounded-full glass-btn-accent text-[12.5px] font-medium inline-flex items-center gap-1.5"
               >
                 <Volume2 className="w-4 h-4" /> Звук
               </button>
@@ -1516,15 +1528,17 @@ export const CallOverlay: React.FC<Props> = ({
         </div>
       ) : (
         <div className="relative z-10 flex flex-col items-center mt-10 text-center">
-          <img
-            src={session.peer.avatar_url}
-            alt=""
-            className={`w-24 h-24 rounded-full object-cover border-2 border-white/20 shadow-xl mb-4 ${
-              status !== 'connected' ? 'animate-pulse' : ''
-            }`}
-          />
+          <div className="p-1.5 rounded-full glass-dark-pill mb-4">
+            <img
+              src={session.peer.avatar_url}
+              alt=""
+              className={`w-24 h-24 rounded-full object-cover ${
+                status !== 'connected' ? 'animate-pulse' : ''
+              }`}
+            />
+          </div>
           <h2 className="text-[22px] font-semibold">{session.peer.display_name}</h2>
-          <p className="text-[14px] text-white/70 mt-1 flex items-center gap-2 justify-center">
+          <p className="text-[14px] text-white/75 mt-1.5 flex items-center gap-2 justify-center">
             {status === 'ringing'
               ? session.video
                 ? 'Входящий HD видеозвонок...'
@@ -1536,7 +1550,7 @@ export const CallOverlay: React.FC<Props> = ({
               : (
                 <>
                   <span>{fmtTime}</span>
-                  <span className="px-2 py-0.5 rounded-full bg-white/15 text-[11px] font-semibold tracking-wide text-white">
+                  <span className="px-2.5 py-0.5 rounded-full glass-dark-pill text-[11px] font-semibold tracking-wide text-white">
                     {transport === 'p2p' ? 'P2P HD' : 'RELAY HD'}
                   </span>
                 </>
@@ -1547,7 +1561,7 @@ export const CallOverlay: React.FC<Props> = ({
             <button
               type="button"
               onClick={unlockAudio}
-              className="mt-4 h-9 px-4 rounded-full bg-tg-accent text-white text-[13px] font-medium inline-flex items-center gap-1.5"
+              className="mt-4 h-9 px-4 rounded-full glass-btn-accent text-[13px] font-medium inline-flex items-center gap-1.5"
             >
               <Volume2 className="w-4 h-4" /> Включить звук
             </button>
@@ -1563,7 +1577,7 @@ export const CallOverlay: React.FC<Props> = ({
               type="button"
               onClick={rejectCall}
               aria-label="Отклонить"
-              className="w-14 h-14 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center shadow-lg transition"
+              className="w-14 h-14 rounded-full bg-rose-600 hover:bg-rose-500 border border-white/25 flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_10px_25px_-6px_rgba(225,29,72,0.55)] transition"
             >
               <PhoneOff className="w-6 h-6" />
             </button>
@@ -1571,13 +1585,13 @@ export const CallOverlay: React.FC<Props> = ({
               type="button"
               onClick={acceptCall}
               aria-label={session.video ? 'Принять видеозвонок' : 'Принять звонок'}
-              className="w-14 h-14 rounded-full bg-emerald-500 hover:bg-emerald-400 flex items-center justify-center shadow-lg transition"
+              className="w-14 h-14 rounded-full bg-emerald-500 hover:bg-emerald-400 border border-white/25 flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_10px_25px_-6px_rgba(16,185,129,0.55)] transition"
             >
               {session.video ? <Video className="w-6 h-6" /> : <Phone className="w-6 h-6" />}
             </button>
           </>
         ) : (
-          <div className="flex items-center gap-3 px-4 py-2.5 rounded-full bg-black/50 border border-white/12 shadow-2xl">
+          <div className="flex items-center gap-3 px-4 py-2.5 rounded-full glass-dark-pill">
             <button
               type="button"
               onClick={toggleMic}
@@ -1617,7 +1631,7 @@ export const CallOverlay: React.FC<Props> = ({
               type="button"
               onClick={() => endCall(true)}
               aria-label="Завершить звонок"
-              className="w-14 h-12 rounded-full bg-rose-600 hover:bg-rose-500 flex items-center justify-center shadow-lg transition"
+              className="w-14 h-12 rounded-full bg-rose-600 hover:bg-rose-500 border border-white/25 flex items-center justify-center shadow-[inset_0_1px_0_rgba(255,255,255,0.35),0_8px_20px_-4px_rgba(225,29,72,0.55)] transition"
             >
               <PhoneOff className="w-5 h-5" />
             </button>

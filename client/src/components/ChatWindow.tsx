@@ -455,8 +455,10 @@ export const ChatWindow: React.FC<Props> = ({
   if (!chat) {
     return (
       <div className="flex-1 h-full tg-wallpaper flex flex-col items-center justify-center p-6 text-center select-none">
-        <QukiLogo size={54} className="rounded-2xl opacity-90 mb-4 border border-tg-border" />
-        <div className="px-4 py-1.5 rounded-full bg-tg-sidebar/85 border border-tg-border text-[13px] text-tg-muted">
+        <div className="p-2 rounded-3xl glass-card mb-4">
+          <QukiLogo size={54} className="rounded-2xl opacity-95" />
+        </div>
+        <div className="px-4 py-1.5 rounded-full glass-pill text-[13px] text-tg-muted">
           Выберите чат, чтобы начать общение
         </div>
       </div>
@@ -706,8 +708,8 @@ export const ChatWindow: React.FC<Props> = ({
       } relative`}
       onClick={() => activeActionMsgId !== null && setActiveActionMsgId(null)}
     >
-      {/* Telegram Top Header */}
-      <header className="h-[56px] px-3 sm:px-4 bg-tg-sidebar md:bg-tg-sidebar/95 md:backdrop-blur-md border-b border-tg-border flex items-center justify-between gap-2 shrink-0 z-10">
+      {/* Liquid Glass Top Header */}
+      <header className="h-[56px] px-3 sm:px-4 glass-bar border-b flex items-center justify-between gap-2 shrink-0 z-10">
         <div className="flex items-center gap-2 min-w-0">
           <button
             type="button"
@@ -834,7 +836,7 @@ export const ChatWindow: React.FC<Props> = ({
           {themeOpen && (
             <>
               <div className="fixed inset-0 z-20" onClick={() => setThemeOpen(false)} />
-              <div className="absolute right-0 top-11 bg-tg-sidebar border border-tg-border rounded-xl shadow-xl p-2 flex items-center gap-2 z-30">
+              <div className="absolute right-0 top-12 glass-popover rounded-2xl p-2 flex items-center gap-2 z-30">
                 {CHAT_THEMES.map((t) => (
                   <button
                     key={t.id}
@@ -858,7 +860,7 @@ export const ChatWindow: React.FC<Props> = ({
 
       {/* In-Chat Search Bar */}
       {searchOpen && (
-        <div className="px-4 py-2 bg-tg-sidebar border-b border-tg-border flex items-center gap-2 shrink-0 z-10">
+        <div className="px-4 py-2 glass-bar border-b flex items-center gap-2 shrink-0 z-10">
           <Search className="w-4 h-4 text-tg-subtle shrink-0" />
           <input
             autoFocus
@@ -889,7 +891,7 @@ export const ChatWindow: React.FC<Props> = ({
 
       {/* Pinned Message Bar */}
       {chat.pinned_message && !searchOpen && (
-        <div className="px-4 py-1.5 bg-tg-sidebar border-b border-tg-border flex items-center justify-between gap-2 shrink-0 z-10">
+        <div className="px-4 py-1.5 glass-bar border-b flex items-center justify-between gap-2 shrink-0 z-10">
           <button
             type="button"
             onClick={() => jumpToMessage(chat.pinned_message!.id)}
@@ -930,7 +932,7 @@ export const ChatWindow: React.FC<Props> = ({
               <button
                 type="button"
                 onClick={onLoadOlder}
-                className="px-3.5 py-1 rounded-full bg-tg-sidebar/90 border border-tg-border text-[12px] text-tg-muted hover:text-tg-text transition"
+                className="px-3.5 py-1 rounded-full glass-pill text-[12px] text-tg-muted hover:text-tg-text transition"
               >
                 Загрузить ранние сообщения
               </button>
@@ -939,7 +941,7 @@ export const ChatWindow: React.FC<Props> = ({
 
           {displayedMessages.length === 0 ? (
             <div className="my-20 text-center">
-              <span className="inline-block px-3.5 py-1.5 rounded-full bg-tg-sidebar/85 border border-tg-border text-[13px] text-tg-muted">
+              <span className="inline-block px-4 py-1.5 rounded-full glass-pill text-[13px] text-tg-muted">
                 {searchResults !== null ? 'Совпадений не найдено' : 'Сообщений пока нет'}
               </span>
             </div>
@@ -993,7 +995,7 @@ export const ChatWindow: React.FC<Props> = ({
                 <React.Fragment key={m.id}>
                   {showDate && (
                     <div className="flex justify-center my-3">
-                      <span className="px-3 py-0.5 rounded-full bg-black/30 dark:bg-black/45 text-[12px] font-medium text-white/95">
+                      <span className="px-3 py-0.5 rounded-full glass-dark-pill text-[12px] font-medium text-white/95">
                         {curDate}
                       </span>
                     </div>
@@ -1036,7 +1038,7 @@ export const ChatWindow: React.FC<Props> = ({
                         />
                       </div>
                     ) : (
-                      /* Standard Telegram Bubble */
+                      /* Liquid Glass Telegram Bubble (zero-blur specular glass for 60fps scroll) */
                       <div
                         onClick={(e) => {
                           e.stopPropagation();
@@ -1051,33 +1053,16 @@ export const ChatWindow: React.FC<Props> = ({
                             : ''
                         } ${isPureVisual ? 'p-1' : 'px-3 py-2'} ${bubbleRounding} ${
                           isOut
-                            ? 'bg-tg-bubbleOut text-[var(--tg-bubble-out-text)]'
-                            : 'bg-tg-bubbleIn text-tg-text shadow-[0_1px_2px_rgba(0,0,0,0.08)] dark:shadow-none'
+                            ? 'glass-bubble-out text-[var(--tg-bubble-out-text)]'
+                            : 'glass-bubble-in text-tg-text'
                         }`}
                       >
-                        {/* SVG Corner Tail */}
-                        {!sameNext && !isPureVisual && (
-                          <svg
-                            viewBox="0 0 9 16"
-                            width="9"
-                            height="16"
-                            aria-hidden="true"
-                            className={`absolute bottom-0 pointer-events-none ${
-                              isOut
-                                ? '-right-[6px] text-tg-bubbleOut'
-                                : '-left-[6px] text-tg-bubbleIn -scale-x-100'
-                            }`}
-                          >
-                            <path d="M0 16 L0 0 C0 8 4 13.5 9 16 Z" fill="currentColor" />
-                          </svg>
-                        )}
-
-                        {/* Floating Action Pill (Reply, Edit, Forward, Pin, Delete, Reactions) */}
+                        {/* Floating Liquid Glass Action Pill (Reply, Edit, Forward, Pin, Delete, Reactions) */}
                         <div
                           onClick={(e) => e.stopPropagation()}
                           className={`absolute ${pillPosition} ${
                             isOut ? 'right-0' : 'left-0'
-                          } z-20 flex items-center gap-0.5 bg-tg-sidebar border border-tg-border rounded-full px-1.5 py-0.5 shadow-lg transition-opacity ${
+                          } z-20 flex items-center gap-0.5 glass-popover rounded-full px-1.5 py-1 transition-opacity ${
                             isActionOpen
                               ? 'visible opacity-100 pointer-events-auto'
                               : 'invisible opacity-0 pointer-events-none group-hover:visible group-hover:opacity-100 group-hover:pointer-events-auto'
@@ -1263,7 +1248,7 @@ export const ChatWindow: React.FC<Props> = ({
                                 onOpenPostModal(m.shared_post!);
                               }
                             }}
-                            className="w-full rounded-xl overflow-hidden bg-tg-sidebar dark:bg-black/25 border border-tg-border mb-1.5 cursor-pointer hover:opacity-95 transition-opacity text-tg-text"
+                            className="w-full rounded-xl overflow-hidden glass-card mb-1.5 cursor-pointer hover:opacity-95 transition-opacity text-tg-text"
                           >
                             <div className="flex items-center gap-2 px-2.5 py-2 text-[12px] font-medium">
                               <img
@@ -1451,8 +1436,8 @@ export const ChatWindow: React.FC<Props> = ({
                                           : 'var(--tg-rx-bg)',
                                       }
                                 }
-                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] transition-colors ${
-                                  r.me ? 'bg-tg-accent text-white' : 'hover:opacity-85'
+                                className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[12px] border border-black/5 dark:border-white/10 transition-colors ${
+                                  r.me ? 'glass-btn-accent border-white/25' : 'hover:opacity-85'
                                 }`}
                               >
                                 <span>{r.emoji}</span>
@@ -1491,14 +1476,14 @@ export const ChatWindow: React.FC<Props> = ({
             <button
               type="button"
               onClick={cleanupRecording}
-              className="h-10 px-4 rounded-full bg-white/15 hover:bg-white/25 text-white text-[13.5px] font-medium flex items-center gap-1.5"
+              className="h-10 px-4 rounded-full glass-dark-pill hover:bg-white/15 text-white text-[13.5px] font-medium flex items-center gap-1.5"
             >
               <Trash2 className="w-4 h-4" /> Отмена
             </button>
             <button
               type="button"
               onClick={() => startRecording('video_note')}
-              className="h-10 px-5 rounded-full bg-tg-accent hover:bg-tg-accentHover text-white text-[13.5px] font-medium flex items-center gap-1.5"
+              className="h-10 px-5 rounded-full glass-btn-accent hover:brightness-105 text-[13.5px] font-medium flex items-center gap-1.5"
             >
               <Send className="w-4 h-4" /> Отправить кружочек
             </button>
@@ -1506,24 +1491,24 @@ export const ChatWindow: React.FC<Props> = ({
         </div>
       )}
 
-      {/* Floating Scroll-to-Bottom Button */}
+      {/* Floating Glass Scroll-to-Bottom Button */}
       {showScrollBtn && (
         <button
           type="button"
           onClick={scrollToBottom}
           aria-label="Вниз к новым сообщениям"
-          className="absolute right-5 bottom-20 z-20 w-10 h-10 rounded-full bg-tg-sidebar border border-tg-border shadow-lg flex items-center justify-center text-tg-muted hover:text-tg-text transition"
+          className="absolute right-5 bottom-20 z-20 w-10 h-10 rounded-full glass-popover flex items-center justify-center text-tg-muted hover:text-tg-text transition"
         >
           <ArrowDown className="w-5 h-5" />
         </button>
       )}
 
-      {/* Floating Telegram Composer */}
+      {/* Floating Liquid Glass Telegram Composer */}
       {canSend ? (
         <div className="px-2.5 sm:px-6 pb-[max(10px,env(safe-area-inset-bottom))] pt-1 shrink-0">
           <div className="max-w-[740px] mx-auto">
             {(replyTo || editingMsg) && (
-              <div className="mb-1.5 px-3 py-2 rounded-xl bg-tg-sidebar border border-tg-border flex items-center justify-between gap-2">
+              <div className="mb-1.5 px-3 py-2 rounded-2xl glass-popover flex items-center justify-between gap-2">
                 <div className="border-l-2 border-tg-accent pl-2.5 min-w-0">
                   <div className="text-[12px] font-medium text-tg-accent">
                     {editingMsg ? 'Редактирование' : replyTo?.sender?.display_name || 'Ответ'}
@@ -1547,7 +1532,7 @@ export const ChatWindow: React.FC<Props> = ({
               </div>
             )}
 
-            <div className="flex items-end gap-1 sm:gap-1.5 bg-tg-sidebar border border-tg-border rounded-2xl px-2 py-1.5 shadow-sm">
+            <div className="flex items-end gap-1 sm:gap-1.5 glass-dock rounded-[24px] px-2.5 py-1.5">
               <input
                 ref={fileRef}
                 type="file"
@@ -1638,7 +1623,7 @@ export const ChatWindow: React.FC<Props> = ({
                   onClick={submitText}
                   aria-label={editingMsg ? 'Сохранить' : 'Отправить'}
                   title={editingMsg ? 'Сохранить изменения' : 'Отправить'}
-                  className="w-9 h-9 rounded-full bg-tg-accent hover:bg-tg-accentHover text-white flex items-center justify-center shrink-0 transition-colors"
+                  className="w-9 h-9 rounded-full glass-btn-accent hover:brightness-105 flex items-center justify-center shrink-0 transition"
                 >
                   {editingMsg ? <Check className="w-4 h-4" /> : <Send className="w-4 h-4 translate-x-[1px]" />}
                 </button>
@@ -1660,9 +1645,9 @@ export const ChatWindow: React.FC<Props> = ({
                     onClick={() => startRecording('voice')}
                     aria-label={recordingMode === 'voice' ? 'Отправить голосовое' : 'Записать голосовое'}
                     title={recordingMode === 'voice' ? 'Отправить голосовое' : 'Голосовое сообщение'}
-                    className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+                    className={`w-9 h-9 rounded-full flex items-center justify-center transition ${
                       recordingMode === 'voice'
-                        ? 'bg-tg-accent text-white'
+                        ? 'glass-btn-accent'
                         : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
                     }`}
                   >
@@ -1678,7 +1663,7 @@ export const ChatWindow: React.FC<Props> = ({
           </div>
         </div>
       ) : (
-        <div className="py-3 pb-[max(12px,env(safe-area-inset-bottom))] text-center text-[13px] text-tg-muted bg-tg-sidebar/85 border-t border-tg-border">
+        <div className="py-3 pb-[max(12px,env(safe-area-inset-bottom))] text-center text-[13px] text-tg-muted glass-bar border-t">
           Вы подписаны на канал «{chat.title}»
         </div>
       )}

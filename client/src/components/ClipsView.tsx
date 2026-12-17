@@ -216,20 +216,22 @@ export const ClipsView: React.FC<Props> = ({
       {/* Minimal Top Overlay Bar (with safe-area top inset) */}
       <header className="absolute top-0 left-0 right-0 z-20 pt-[env(safe-area-inset-top)] px-4 bg-gradient-to-b from-black/75 to-transparent pointer-events-none">
         <div className="h-14 flex items-center justify-between">
-          <span className="text-[17px] font-semibold tracking-tight pointer-events-auto">Qukis</span>
+          <span className="px-3 py-1 rounded-full glass-dark-pill text-[15px] font-semibold tracking-tight pointer-events-auto">
+            Qukis
+          </span>
           <div className="flex items-center gap-2 pointer-events-auto">
             <button
               type="button"
               onClick={() => setMuted((m) => !m)}
               aria-label={muted ? 'Включить звук' : 'Выключить звук'}
-              className="w-9 h-9 rounded-full bg-black/45 hover:bg-black/65 backdrop-blur-md flex items-center justify-center transition"
+              className="w-9 h-9 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center transition"
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
             <button
               type="button"
               onClick={onCreateClip}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full bg-white/15 hover:bg-white/25 backdrop-blur-md text-[13px] font-medium transition"
+              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full glass-dark-pill hover:bg-white/15 text-[13px] font-medium transition"
             >
               <Plus className="w-4 h-4" /> Qukis
             </button>
@@ -245,7 +247,7 @@ export const ClipsView: React.FC<Props> = ({
             disabled={activeIdx === 0}
             onClick={() => scrollToIdx(activeIdx - 1)}
             aria-label="Предыдущий Qukis"
-            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 flex items-center justify-center transition"
+            className="w-10 h-10 rounded-full glass-dark-pill hover:bg-white/15 disabled:opacity-30 flex items-center justify-center transition"
           >
             <ChevronUp className="w-5 h-5" />
           </button>
@@ -254,7 +256,7 @@ export const ClipsView: React.FC<Props> = ({
             disabled={activeIdx >= clips.length - 1}
             onClick={() => scrollToIdx(activeIdx + 1)}
             aria-label="Следующий Qukis"
-            className="w-10 h-10 rounded-full bg-white/10 hover:bg-white/20 disabled:opacity-30 flex items-center justify-center transition"
+            className="w-10 h-10 rounded-full glass-dark-pill hover:bg-white/15 disabled:opacity-30 flex items-center justify-center transition"
           >
             <ChevronDown className="w-5 h-5" />
           </button>
@@ -287,9 +289,9 @@ export const ClipsView: React.FC<Props> = ({
             return (
               <div
                 key={clip.id}
-                className="h-full w-full snap-start flex items-center justify-center sm:py-3"
+                className="h-full w-full snap-start flex items-center justify-center sm:pt-3 sm:pb-20"
               >
-                <div className="relative w-full h-full sm:w-auto sm:aspect-[9/16] sm:max-h-full sm:rounded-2xl overflow-hidden bg-[#111] sm:border sm:border-white/10 shadow-2xl">
+                <div className="relative w-full h-full sm:w-auto sm:aspect-[9/16] sm:max-h-full sm:rounded-3xl overflow-hidden bg-[#111] sm:border sm:border-white/15 shadow-2xl">
                   {/* Visual / Video Layer */}
                   {isVideo ? (
                     <video
@@ -338,10 +340,10 @@ export const ClipsView: React.FC<Props> = ({
                     </div>
                   )}
 
-                  {/* Subtle Pause Indicator */}
+                  {/* Subtle Liquid Glass Pause Indicator */}
                   {isPaused && (
                     <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                      <div className="w-16 h-16 rounded-full bg-black/50 backdrop-blur-sm flex items-center justify-center">
+                      <div className="w-16 h-16 rounded-full glass-dark-pill flex items-center justify-center">
                         <Play className="w-7 h-7 fill-white translate-x-0.5" />
                       </div>
                     </div>
@@ -354,8 +356,8 @@ export const ClipsView: React.FC<Props> = ({
                     </div>
                   )}
 
-                  {/* Bottom Scrim + Author / Caption */}
-                  <div className="absolute inset-x-0 bottom-0 p-4 pb-5 pr-16 pt-20 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none">
+                  {/* Bottom Scrim + Author / Caption (cleared above floating SocialDock on mobile) */}
+                  <div className="absolute inset-x-0 bottom-0 p-4 pb-24 sm:pb-6 pr-16 pt-24 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none">
                     <div className="flex items-center gap-2.5 mb-2 pointer-events-auto">
                       <button
                         type="button"
@@ -392,7 +394,7 @@ export const ClipsView: React.FC<Props> = ({
                       </p>
                     )}
 
-                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-black/40 backdrop-blur-sm text-[11.5px] text-white/85">
+                    <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full glass-dark-pill text-[11.5px] text-white/90">
                       <Music2 className="w-3 h-3" />
                       <span className="truncate max-w-[195px]">
                         {isVideo
@@ -406,15 +408,15 @@ export const ClipsView: React.FC<Props> = ({
                     </div>
                   </div>
 
-                  {/* Right Vertical Action Rail */}
-                  <div className="absolute right-3 bottom-6 z-10 flex flex-col items-center gap-4">
+                  {/* Right Vertical Liquid Glass Action Rail */}
+                  <div className="absolute right-3 bottom-24 sm:bottom-6 z-10 flex flex-col items-center gap-3.5">
                     <button
                       type="button"
                       onClick={() => toggleLike(clip, false)}
                       aria-label="Нравится"
                       className="flex flex-col items-center gap-1"
                     >
-                      <div className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/65 flex items-center justify-center transition-transform active:scale-90">
+                      <div className="w-11 h-11 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center transition-transform active:scale-90">
                         <Heart
                           className={`w-6 h-6 ${
                             clip.liked ? 'text-rose-500 fill-rose-500' : 'text-white'
@@ -431,7 +433,7 @@ export const ClipsView: React.FC<Props> = ({
                       aria-label="Комментарии"
                       className="flex flex-col items-center gap-1"
                     >
-                      <div className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/65 flex items-center justify-center">
+                      <div className="w-11 h-11 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center">
                         <MessageCircle className="w-6 h-6 text-white" strokeWidth={1.8} />
                       </div>
                       <span className="text-[11.5px] font-medium drop-shadow">
@@ -446,7 +448,7 @@ export const ClipsView: React.FC<Props> = ({
                       title="Отправить в чат"
                       className="flex flex-col items-center gap-1"
                     >
-                      <div className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/65 flex items-center justify-center">
+                      <div className="w-11 h-11 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center">
                         <Send className="w-5 h-5 text-white" strokeWidth={1.8} />
                       </div>
                       <span className="text-[11px] font-medium drop-shadow">В чат</span>
@@ -457,7 +459,7 @@ export const ClipsView: React.FC<Props> = ({
                       onClick={() => toggleBookmark(clip)}
                       aria-label="Сохранить"
                       title="Сохранить"
-                      className="w-10 h-10 rounded-full bg-black/50 hover:bg-black/65 flex items-center justify-center"
+                      className="w-11 h-11 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center"
                     >
                       <Bookmark
                         className={`w-5 h-5 ${clip.bookmarked ? 'fill-white text-white' : 'text-white'}`}
@@ -469,7 +471,7 @@ export const ClipsView: React.FC<Props> = ({
                       type="button"
                       onClick={() => togglePause(clip.id)}
                       aria-label={isPaused ? 'Продолжить' : 'Пауза'}
-                      className="w-8 h-8 rounded-full bg-black/35 hover:bg-black/55 flex items-center justify-center text-white/85"
+                      className="w-9 h-9 rounded-full glass-dark-pill hover:bg-white/15 flex items-center justify-center text-white/90"
                     >
                       {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
                     </button>
@@ -479,7 +481,7 @@ export const ClipsView: React.FC<Props> = ({
                   <div
                     onClick={(e) => handleSeek(clip, e)}
                     title="Перемотать"
-                    className="absolute bottom-0 inset-x-0 h-2.5 flex items-end cursor-pointer z-20 group/bar"
+                    className="absolute bottom-[78px] sm:bottom-0 inset-x-0 h-2.5 flex items-end cursor-pointer z-20 group/bar"
                   >
                     <div className="w-full h-[2.5px] group-hover/bar:h-[4px] bg-white/25 transition-all">
                       <div

@@ -501,8 +501,10 @@ export default function App() {
 
   if (booting) {
     return (
-      <div className="h-full w-full bg-tg-bg flex items-center justify-center">
-        <div className="w-8 h-8 rounded-full border-2 border-tg-border border-t-tg-accent animate-spin" />
+      <div className="h-full w-full quki-ambient flex items-center justify-center">
+        <div className="w-10 h-10 rounded-2xl glass-pill flex items-center justify-center">
+          <div className="w-5 h-5 rounded-full border-2 border-tg-border border-t-tg-accent animate-spin" />
+        </div>
       </div>
     );
   }
@@ -524,7 +526,7 @@ export default function App() {
   const showSidebarOnMobile = isTelegramMode && activeChatId === null;
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden bg-tg-bg">
+    <div className="h-full w-full flex flex-col overflow-hidden quki-ambient">
       {isTelegramMode ? (
         /* ==================== MODE 1: TELEGRAM CHATS ==================== */
         <div className="flex-1 min-h-0 w-full flex overflow-hidden">
@@ -595,7 +597,7 @@ export default function App() {
         </div>
       ) : (
         /* ==================== MODE 2: MORPHED SOCIAL MODE (FEED / QUKIS / EXPLORE / PROFILE) ==================== */
-        <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden bg-tg-feedBg">
+        <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden relative bg-transparent">
           {activeTab === 'feed' && (
             <FeedView
               me={user}
@@ -919,7 +921,7 @@ const ToastStack: React.FC<{ toasts: Array<{ id: number; text: string }> }> = ({
       {toasts.map((t) => (
         <div
           key={t.id}
-          className="px-4 py-2 rounded-full bg-tg-sidebar border border-tg-border shadow-xl text-[13px] text-tg-text text-center"
+          className="px-4 py-2 rounded-full glass-popover text-[13px] font-medium text-tg-text text-center"
         >
           {t.text}
         </div>
