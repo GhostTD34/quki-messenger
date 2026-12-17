@@ -3,6 +3,7 @@ import base64
 import json
 import mimetypes
 import os
+import re
 import secrets
 import shutil
 import time
@@ -178,18 +179,85 @@ def healthz():
 
 
 # -------------------- Helpers & Auth Security --------------------
-def _user_brief(row) -> dict:
+def _row_get(row, key: str, default=None):
+    try:
+        if isinstance(row, dict):
+            return row.get(key, default)
+        return row[key] if key in row.keys() else default
+    except Exception:
+        return default
+
+
+def _is_blocked(conn, u1: int, u2: int) -> bool:
+    if u1 == u2:
+        return False
+    return (
+        conn.execute(
+            "SELECT 1 FROM blocked_users WHERE (user_id=? AND blocked_id=?) OR (user_id=? AND blocked_id=?)",
+            (u1, u2, u2, u1),
+        ).fetchone()
+        is not None
+    )
+
+
+def _user_brief(row, viewer_id: Optional[int] = None, conn=None) -> dict:
     uid = row["id"]
-    return {
+    privacy_ls = _row_get(row, "privacy_last_seen", "everyone") or "everyone"
+    privacy_rr = bool(_row_get(row, "privacy_read_receipts", 1))
+    last_seen = _row_get(row, "last_seen", 0) or 0
+    online = hub.is_online(uid)
+
+    if viewer_id is not None and viewer_id != uid:
+        can_see = privacy_ls == "everyone"
+        if privacy_ls == "close_friends" and conn is not None:
+            can_see = _is_close_friend(conn, uid, viewer_id)
+        if not can_see:
+            online = False
+            last_seen = 0
+
+    data = {
         "id": uid,
         "username": row["username"],
         "display_name": row["display_name"],
-        "bio": row["bio"] or "",
-        "avatar_url": row["avatar_url"] or "",
-        "is_verified": bool(row["is_verified"]),
-        "theme_accent": row["theme_accent"] or "blue",
-        "last_seen": row["last_seen"] or 0,
-        "online": hub.is_online(uid),
+        "bio": _row_get(row, "bio", "") or "",
+        "avatar_url": _row_get(row, "avatar_url", "") or "",
+        "is_verified": bool(_row_get(row, "is_verified", 0)),
+        "theme_accent": _row_get(row, "theme_accent", "blue") or "blue",
+        "last_seen": last_seen,
+        "online": online,
+    }
+    if viewer_id is not None and viewer_id == uid:
+        data["privacy_last_seen"] = privacy_ls
+        data["privacy_read_receipts"] = privacy_rr
+    return data
+
+
+def _create_notification(
+    conn,
+    user_id: int,
+    actor_id: int,
+    kind: str,
+    entity_id: int = 0,
+    text: str = "",
+) -> Optional[dict]:
+    if not user_id or user_id == actor_id:
+        return None
+    now = int(time.time())
+    cur = conn.cursor()
+    cur.execute(
+        "INSERT INTO notifications(user_id, actor_id, kind, entity_id, text, is_read, created_at) VALUES (?,?,?,?,?,0,?)",
+        (user_id, actor_id, kind, entity_id, text[:240], now),
+    )
+    nid = cur.lastrowid
+    actor_row = conn.execute("SELECT * FROM users WHERE id=?", (actor_id,)).fetchone()
+    return {
+        "id": nid,
+        "kind": kind,
+        "entity_id": entity_id,
+        "text": text[:240],
+        "is_read": False,
+        "created_at": now,
+        "actor": _user_brief(actor_row, user_id, conn) if actor_row else None,
     }
 
 
@@ -462,28 +530,36 @@ def _enrich_chat(conn, chat_row, viewer_id: int) -> dict:
     membership = conn.execute("SELECT * FROM chat_members WHERE chat_id=? AND user_id=?", (cid, viewer_id)).fetchone()
     last_read_id = membership["last_read_msg_id"] if membership else 0
     pinned = bool(membership["pinned"]) if membership else False
+    muted = bool(_row_get(membership, "muted", 0)) if membership else False
     role = membership["role"] if membership else "member"
 
     members_rows = conn.execute(
         "SELECT u.*, cm.role FROM chat_members cm JOIN users u ON u.id=cm.user_id WHERE cm.chat_id=?",
         (cid,),
     ).fetchall()
-    members = [_user_brief(m) for m in members_rows]
+    members = [_user_brief(m, viewer_id, conn) for m in members_rows]
 
     other_user = None
     title = chat_row["title"] or ""
     avatar_url = chat_row["avatar_url"] or ""
     online = False
     is_verified = False
+    is_saved = chat_row["type"] == "dm" and len(members) == 1
 
     if chat_row["type"] == "dm":
-        others = [m for m in members if m["id"] != viewer_id]
-        other_user = others[0] if others else (members[0] if members else None)
-        if other_user:
-            title = other_user["display_name"]
-            avatar_url = other_user["avatar_url"]
-            online = other_user["online"]
-            is_verified = other_user["is_verified"]
+        if is_saved:
+            title = "Избранное"
+            avatar_url = ""
+            online = True
+            other_user = None
+        else:
+            others = [m for m in members if m["id"] != viewer_id]
+            other_user = others[0] if others else (members[0] if members else None)
+            if other_user:
+                title = other_user["display_name"]
+                avatar_url = other_user["avatar_url"]
+                online = other_user["online"]
+                is_verified = other_user["is_verified"]
 
     last_msg_row = conn.execute(
         "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 ORDER BY id DESC LIMIT 1",
@@ -513,6 +589,8 @@ def _enrich_chat(conn, chat_row, viewer_id: int) -> dict:
         "avatar_url": avatar_url,
         "theme": chat_row["theme"] or "obsidian",
         "pinned": pinned,
+        "muted": muted,
+        "is_saved": is_saved,
         "pinned_message": pinned_message,
         "linked_user_id": chat_row["linked_user_id"],
         "role": role,
@@ -680,7 +758,7 @@ def get_profile(username: str, user=Depends(get_current_user)):
         conn.close()
         raise HTTPException(status_code=404, detail="Профиль не найден")
     tid = target["id"]
-    profile = _user_brief(target)
+    profile = _user_brief(target, user["id"], conn)
     profile["followers_count"] = conn.execute("SELECT COUNT(*) FROM follows WHERE following_id=?", (tid,)).fetchone()[0]
     profile["following_count"] = conn.execute("SELECT COUNT(*) FROM follows WHERE follower_id=?", (tid,)).fetchone()[0]
     profile["posts_count"] = conn.execute("SELECT COUNT(*) FROM posts WHERE user_id=?", (tid,)).fetchone()[0]
@@ -690,6 +768,9 @@ def get_profile(username: str, user=Depends(get_current_user)):
     ).fetchone() is not None
     profile["is_close_friend"] = conn.execute(
         "SELECT 1 FROM close_friends WHERE user_id=? AND friend_id=?", (user["id"], tid)
+    ).fetchone() is not None
+    profile["is_blocked"] = conn.execute(
+        "SELECT 1 FROM blocked_users WHERE user_id=? AND blocked_id=?", (user["id"], tid)
     ).fetchone() is not None
 
     posts_rows = conn.execute("SELECT * FROM posts WHERE user_id=? ORDER BY created_at DESC", (tid,)).fetchall()
@@ -729,11 +810,66 @@ def get_profile(username: str, user=Depends(get_current_user)):
     return {"profile": profile, "posts": posts, "saved": saved, "linked_channel": linked_channel}
 
 
+@app.get("/api/users/{username}/followers")
+def list_followers(username: str, user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        target = conn.execute("SELECT id FROM users WHERE lower(username)=?", (username.lower().lstrip("@"),)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Профиль не найден")
+        rows = conn.execute(
+            "SELECT u.* FROM follows f JOIN users u ON u.id=f.follower_id WHERE f.following_id=? ORDER BY f.created_at DESC",
+            (target["id"],),
+        ).fetchall()
+        my_following = {
+            r["following_id"]
+            for r in conn.execute("SELECT following_id FROM follows WHERE follower_id=?", (user["id"],)).fetchall()
+        }
+        users = []
+        for r in rows:
+            item = _user_brief(r, user["id"], conn)
+            item["following"] = r["id"] in my_following
+            item["is_me"] = r["id"] == user["id"]
+            users.append(item)
+        return {"users": users}
+    finally:
+        conn.close()
+
+
+@app.get("/api/users/{username}/following")
+def list_following(username: str, user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        target = conn.execute("SELECT id FROM users WHERE lower(username)=?", (username.lower().lstrip("@"),)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Профиль не найден")
+        rows = conn.execute(
+            "SELECT u.* FROM follows f JOIN users u ON u.id=f.following_id WHERE f.follower_id=? ORDER BY f.created_at DESC",
+            (target["id"],),
+        ).fetchall()
+        my_following = {
+            r["following_id"]
+            for r in conn.execute("SELECT following_id FROM follows WHERE follower_id=?", (user["id"],)).fetchall()
+        }
+        users = []
+        for r in rows:
+            item = _user_brief(r, user["id"], conn)
+            item["following"] = r["id"] in my_following
+            item["is_me"] = r["id"] == user["id"]
+            users.append(item)
+        return {"users": users}
+    finally:
+        conn.close()
+
+
 @app.patch("/api/users/me")
 async def update_profile(
+    username: Optional[str] = Form(default=None),
     display_name: Optional[str] = Form(default=None),
     bio: Optional[str] = Form(default=None),
     theme_accent: Optional[str] = Form(default=None),
+    privacy_last_seen: Optional[str] = Form(default=None),
+    privacy_read_receipts: Optional[str] = Form(default=None),
     avatar: Optional[UploadFile] = File(default=None),
     user=Depends(get_current_user),
 ):
@@ -743,12 +879,39 @@ async def update_profile(
         avatar_url, _ = await _save_upload(avatar, "avatars")
     dn = (display_name.strip()[:50] if display_name is not None and display_name.strip() else user["display_name"])
     new_bio = bio.strip()[:240] if bio is not None else (user["bio"] or "")
-    accent = theme_accent if theme_accent in {"blue", "violet", "pink", "cyan", "orange"} else (user["theme_accent"] or "blue")
+    accent = (
+        theme_accent
+        if theme_accent in {"blue", "violet", "pink", "cyan", "emerald", "orange"}
+        else (user["theme_accent"] or "blue")
+    )
+    new_username = user["username"]
+    if username is not None and username.strip():
+        candidate = username.strip().lstrip("@").lower()
+        if not re.match(r"^[a-z0-9_]{3,24}$", candidate):
+            raise HTTPException(status_code=400, detail="Логин: 3–24 латинских символа, цифры или _")
+        new_username = candidate
+
+    ls = (
+        privacy_last_seen
+        if privacy_last_seen in {"everyone", "close_friends", "nobody"}
+        else (_row_get(user, "privacy_last_seen", "everyone") or "everyone")
+    )
+    rr = int(_row_get(user, "privacy_read_receipts", 1))
+    if privacy_read_receipts is not None:
+        rr = 1 if privacy_read_receipts.lower() in {"1", "true", "yes"} else 0
+
     conn = get_conn()
     try:
+        if new_username.lower() != user["username"].lower():
+            taken = conn.execute(
+                "SELECT 1 FROM users WHERE lower(username)=? AND id!=?",
+                (new_username.lower(), user["id"]),
+            ).fetchone()
+            if taken:
+                raise HTTPException(status_code=409, detail="Этот @username уже занят")
         conn.execute(
-            "UPDATE users SET display_name=?, bio=?, avatar_url=?, theme_accent=? WHERE id=?",
-            (dn, new_bio, avatar_url, accent, user["id"]),
+            "UPDATE users SET username=?, display_name=?, bio=?, avatar_url=?, theme_accent=?, privacy_last_seen=?, privacy_read_receipts=? WHERE id=?",
+            (new_username, dn, new_bio, avatar_url, accent, ls, rr, user["id"]),
         )
         conn.commit()
         updated = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
@@ -756,24 +919,133 @@ async def update_profile(
         conn.close()
     if avatar_url != old_avatar:
         _remove_local_upload(old_avatar)
-    return {"user": _user_brief(updated)}
+    return {"user": _user_brief(updated, user["id"])}
+
+
+class ChangePasswordReq(BaseModel):
+    current_password: str
+    new_password: str
+
+
+@app.post("/api/auth/change-password")
+def change_password(req: ChangePasswordReq, user=Depends(get_current_user)):
+    if len(req.new_password) < 4 or len(req.new_password) > 128:
+        raise HTTPException(status_code=400, detail="Новый пароль должен быть от 4 до 128 символов")
+    conn = get_conn()
+    try:
+        row = conn.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
+        if not row or not verify_password(req.current_password, row["password_hash"]):
+            raise HTTPException(status_code=400, detail="Неверный текущий пароль")
+        conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(req.new_password), user["id"]))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
+
+
+@app.get("/api/blocks")
+def list_blocked_users(user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT u.* FROM blocked_users b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? ORDER BY b.created_at DESC",
+            (user["id"],),
+        ).fetchall()
+        return {"users": [_user_brief(r, user["id"], conn) for r in rows]}
+    finally:
+        conn.close()
+
+
+@app.post("/api/blocks/{target_id}")
+def block_user(target_id: int, user=Depends(get_current_user)):
+    if target_id == user["id"]:
+        raise HTTPException(status_code=400, detail="Нельзя заблокировать себя")
+    conn = get_conn()
+    try:
+        if not conn.execute("SELECT id FROM users WHERE id=?", (target_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Пользователь не найден")
+        conn.execute(
+            "INSERT OR IGNORE INTO blocked_users(user_id, blocked_id, created_at) VALUES (?,?,?)",
+            (user["id"], target_id, int(time.time())),
+        )
+        conn.commit()
+        return {"blocked": True}
+    finally:
+        conn.close()
+
+
+@app.delete("/api/blocks/{target_id}")
+def unblock_user(target_id: int, user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        conn.execute("DELETE FROM blocked_users WHERE user_id=? AND blocked_id=?", (user["id"], target_id))
+        conn.commit()
+        return {"blocked": False}
+    finally:
+        conn.close()
+
+
+@app.get("/api/notifications")
+def list_notifications(user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 50",
+            (user["id"],),
+        ).fetchall()
+        unread = conn.execute(
+            "SELECT COUNT(*) FROM notifications WHERE user_id=? AND is_read=0",
+            (user["id"],),
+        ).fetchone()[0]
+        items = []
+        for r in rows:
+            actor = conn.execute("SELECT * FROM users WHERE id=?", (r["actor_id"],)).fetchone()
+            items.append({
+                "id": r["id"],
+                "kind": r["kind"],
+                "entity_id": r["entity_id"],
+                "text": r["text"] or "",
+                "is_read": bool(r["is_read"]),
+                "created_at": r["created_at"],
+                "actor": _user_brief(actor, user["id"], conn) if actor else None,
+            })
+        return {"notifications": items, "unread_count": unread}
+    finally:
+        conn.close()
+
+
+@app.post("/api/notifications/read")
+def mark_notifications_read(user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        conn.execute("UPDATE notifications SET is_read=1 WHERE user_id=?", (user["id"],))
+        conn.commit()
+        return {"ok": True}
+    finally:
+        conn.close()
 
 
 @app.post("/api/users/{target_id}/follow")
-def toggle_follow(target_id: int, user=Depends(get_current_user)):
+async def toggle_follow(target_id: int, user=Depends(get_current_user)):
     if target_id == user["id"]:
         raise HTTPException(status_code=400, detail="Нельзя подписаться на себя")
     conn = get_conn()
-    exists = conn.execute("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?", (user["id"], target_id)).fetchone()
-    if exists:
-        conn.execute("DELETE FROM follows WHERE follower_id=? AND following_id=?", (user["id"], target_id))
-        following = False
-    else:
-        conn.execute("INSERT INTO follows(follower_id, following_id, created_at) VALUES (?,?,?)", (user["id"], target_id, int(time.time())))
-        following = True
-    conn.commit()
-    count = conn.execute("SELECT COUNT(*) FROM follows WHERE following_id=?", (target_id,)).fetchone()[0]
-    conn.close()
+    notif = None
+    try:
+        exists = conn.execute("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?", (user["id"], target_id)).fetchone()
+        if exists:
+            conn.execute("DELETE FROM follows WHERE follower_id=? AND following_id=?", (user["id"], target_id))
+            following = False
+        else:
+            conn.execute("INSERT INTO follows(follower_id, following_id, created_at) VALUES (?,?,?)", (user["id"], target_id, int(time.time())))
+            following = True
+            notif = _create_notification(conn, target_id, user["id"], "follow", user["id"], "подписался(-ась) на вас")
+        conn.commit()
+        count = conn.execute("SELECT COUNT(*) FROM follows WHERE following_id=?", (target_id,)).fetchone()[0]
+    finally:
+        conn.close()
+    if notif:
+        await hub.send_to_users([target_id], {"type": "notification:new", "notification": notif})
     return {"following": following, "followers_count": count}
 
 
@@ -976,6 +1248,29 @@ def mark_story_viewed(story_id: int, user=Depends(get_current_user)):
         conn.close()
 
 
+@app.get("/api/stories/{story_id}/views")
+def list_story_viewers(story_id: int, user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        s = conn.execute("SELECT user_id FROM stories WHERE id=?", (story_id,)).fetchone()
+        if not s:
+            raise HTTPException(status_code=404, detail="Сторис не найдена")
+        if s["user_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Просмотры видны только автору")
+        rows = conn.execute(
+            "SELECT u.*, sv.viewed_at FROM story_views sv JOIN users u ON u.id=sv.user_id WHERE sv.story_id=? ORDER BY sv.viewed_at DESC",
+            (story_id,),
+        ).fetchall()
+        return {
+            "viewers": [
+                {"user": _user_brief(r, user["id"], conn), "viewed_at": r["viewed_at"]}
+                for r in rows
+            ]
+        }
+    finally:
+        conn.close()
+
+
 class StoryReplyReq(BaseModel):
     text: str
 
@@ -987,6 +1282,7 @@ async def reply_to_story(story_id: int, req: StoryReplyReq, user=Depends(get_cur
         raise HTTPException(status_code=400, detail="Пустой ответ")
     now = int(time.time())
     conn = get_conn()
+    notif = None
     try:
         story = conn.execute("SELECT * FROM stories WHERE id=?", (story_id,)).fetchone()
         if not story or story["expires_at"] <= now:
@@ -994,6 +1290,8 @@ async def reply_to_story(story_id: int, req: StoryReplyReq, user=Depends(get_cur
         if story["close_friends_only"] and not _is_close_friend(conn, story["user_id"], user["id"]):
             raise HTTPException(status_code=403, detail="Нет доступа к сторис")
         target_uid = story["user_id"]
+        if _is_blocked(conn, user["id"], target_uid):
+            raise HTTPException(status_code=403, detail="Собеседник заблокирован")
         chat_id = _get_or_create_dm(conn, user["id"], target_uid)
         cur = conn.cursor()
         cur.execute(
@@ -1003,6 +1301,7 @@ async def reply_to_story(story_id: int, req: StoryReplyReq, user=Depends(get_cur
         mid = cur.lastrowid
         cur.execute("UPDATE chats SET updated_at=? WHERE id=?", (now, chat_id))
         cur.execute("UPDATE chat_members SET last_read_msg_id=? WHERE chat_id=? AND user_id=?", (mid, chat_id, user["id"]))
+        notif = _create_notification(conn, target_uid, user["id"], "story_reply", chat_id, txt[:80])
         conn.commit()
         msg_row = conn.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
         member_ids = _chat_member_ids(conn, chat_id)
@@ -1010,6 +1309,8 @@ async def reply_to_story(story_id: int, req: StoryReplyReq, user=Depends(get_cur
     finally:
         conn.close()
     await hub.send_to_users(member_ids, {"type": "message:new", "chat_id": chat_id, "message": msg_data})
+    if notif:
+        await hub.send_to_users([target_uid], {"type": "notification:new", "notification": notif})
     return {"chat_id": chat_id, "message": msg_data}
 
 
@@ -1135,19 +1436,53 @@ async def create_post(
 
 
 @app.post("/api/posts/{post_id}/like")
-def toggle_like(post_id: int, user=Depends(get_current_user)):
+async def toggle_like(post_id: int, user=Depends(get_current_user)):
     conn = get_conn()
-    exists = conn.execute("SELECT 1 FROM post_likes WHERE post_id=? AND user_id=?", (post_id, user["id"])).fetchone()
-    if exists:
-        conn.execute("DELETE FROM post_likes WHERE post_id=? AND user_id=?", (post_id, user["id"]))
-        liked = False
-    else:
-        conn.execute("INSERT INTO post_likes(post_id, user_id, created_at) VALUES (?,?,?)", (post_id, user["id"], int(time.time())))
-        liked = True
-    conn.commit()
-    count = conn.execute("SELECT COUNT(*) FROM post_likes WHERE post_id=?", (post_id,)).fetchone()[0]
-    conn.close()
+    notif = None
+    owner_id = 0
+    try:
+        post = conn.execute("SELECT user_id FROM posts WHERE id=?", (post_id,)).fetchone()
+        if not post:
+            raise HTTPException(status_code=404, detail="Публикация не найдена")
+        owner_id = post["user_id"]
+        exists = conn.execute("SELECT 1 FROM post_likes WHERE post_id=? AND user_id=?", (post_id, user["id"])).fetchone()
+        if exists:
+            conn.execute("DELETE FROM post_likes WHERE post_id=? AND user_id=?", (post_id, user["id"]))
+            liked = False
+        else:
+            conn.execute("INSERT INTO post_likes(post_id, user_id, created_at) VALUES (?,?,?)", (post_id, user["id"], int(time.time())))
+            liked = True
+            notif = _create_notification(conn, owner_id, user["id"], "like", post_id, "оценил(а) вашу публикацию")
+        conn.commit()
+        count = conn.execute("SELECT COUNT(*) FROM post_likes WHERE post_id=?", (post_id,)).fetchone()[0]
+    finally:
+        conn.close()
+    if notif and owner_id:
+        await hub.send_to_users([owner_id], {"type": "notification:new", "notification": notif})
     return {"liked": liked, "likes_count": count}
+
+
+@app.get("/api/posts/{post_id}/likes")
+def list_post_likes(post_id: int, user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        rows = conn.execute(
+            "SELECT u.* FROM post_likes pl JOIN users u ON u.id=pl.user_id WHERE pl.post_id=? ORDER BY pl.created_at DESC",
+            (post_id,),
+        ).fetchall()
+        my_following = {
+            r["following_id"]
+            for r in conn.execute("SELECT following_id FROM follows WHERE follower_id=?", (user["id"],)).fetchall()
+        }
+        users = []
+        for r in rows:
+            item = _user_brief(r, user["id"], conn)
+            item["following"] = r["id"] in my_following
+            item["is_me"] = r["id"] == user["id"]
+            users.append(item)
+        return {"users": users}
+    finally:
+        conn.close()
 
 
 @app.post("/api/posts/{post_id}/bookmark")
@@ -1197,18 +1532,29 @@ class CommentReq(BaseModel):
 
 
 @app.post("/api/posts/{post_id}/comments")
-def add_comment(post_id: int, req: CommentReq, user=Depends(get_current_user)):
-    txt = req.text.strip()
+async def add_comment(post_id: int, req: CommentReq, user=Depends(get_current_user)):
+    txt = req.text.strip()[:1000]
     if not txt:
         raise HTTPException(status_code=400, detail="Пустой комментарий")
     now = int(time.time())
     conn = get_conn()
-    cur = conn.cursor()
-    cur.execute("INSERT INTO post_comments(post_id, user_id, text, created_at) VALUES (?,?,?,?)", (post_id, user["id"], txt, now))
-    cid = cur.lastrowid
-    conn.commit()
-    count = conn.execute("SELECT COUNT(*) FROM post_comments WHERE post_id=?", (post_id,)).fetchone()[0]
-    conn.close()
+    notif = None
+    owner_id = 0
+    try:
+        post = conn.execute("SELECT user_id FROM posts WHERE id=?", (post_id,)).fetchone()
+        if not post:
+            raise HTTPException(status_code=404, detail="Публикация не найдена")
+        owner_id = post["user_id"]
+        cur = conn.cursor()
+        cur.execute("INSERT INTO post_comments(post_id, user_id, text, created_at) VALUES (?,?,?,?)", (post_id, user["id"], txt, now))
+        cid = cur.lastrowid
+        notif = _create_notification(conn, owner_id, user["id"], "comment", post_id, txt[:80])
+        conn.commit()
+        count = conn.execute("SELECT COUNT(*) FROM post_comments WHERE post_id=?", (post_id,)).fetchone()[0]
+    finally:
+        conn.close()
+    if notif and owner_id:
+        await hub.send_to_users([owner_id], {"type": "notification:new", "notification": notif})
     return {
         "comment": {
             "id": cid,
@@ -1224,6 +1570,26 @@ def add_comment(post_id: int, req: CommentReq, user=Depends(get_current_user)):
         },
         "comments_count": count,
     }
+
+
+@app.delete("/api/comments/{comment_id}")
+def delete_comment(comment_id: int, user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        row = conn.execute(
+            "SELECT c.id, c.post_id, c.user_id, p.user_id AS post_owner_id FROM post_comments c JOIN posts p ON p.id=c.post_id WHERE c.id=?",
+            (comment_id,),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Комментарий не найден")
+        if row["user_id"] != user["id"] and row["post_owner_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Нельзя удалить чужой комментарий")
+        conn.execute("DELETE FROM post_comments WHERE id=?", (comment_id,))
+        conn.commit()
+        count = conn.execute("SELECT COUNT(*) FROM post_comments WHERE post_id=?", (row["post_id"],)).fetchone()[0]
+        return {"ok": True, "comments_count": count}
+    finally:
+        conn.close()
 
 
 @app.delete("/api/posts/{post_id}")
@@ -1301,6 +1667,18 @@ def list_chats(user=Depends(get_current_user)):
 
 class StartDmReq(BaseModel):
     user_id: int
+
+
+@app.post("/api/chats/saved")
+def get_saved_chat(user=Depends(get_current_user)):
+    conn = get_conn()
+    try:
+        cid = _get_or_create_dm(conn, user["id"], user["id"])
+        row = conn.execute("SELECT * FROM chats WHERE id=?", (cid,)).fetchone()
+        chat = _enrich_chat(conn, row, user["id"])
+        return {"chat": chat}
+    finally:
+        conn.close()
 
 
 @app.post("/api/chats/dm")
@@ -1397,6 +1775,7 @@ def toggle_link_channel_profile(chat_id: int, user=Depends(get_current_user)):
 class ChatUpdateReq(BaseModel):
     theme: Optional[str] = None
     pinned: Optional[bool] = None
+    muted: Optional[bool] = None
 
 
 @app.patch("/api/chats/{chat_id}")
@@ -1417,6 +1796,9 @@ async def update_chat(chat_id: int, req: ChatUpdateReq, user=Depends(get_current
             theme_event = (member_ids, {"type": "chat:theme", "chat_id": chat_id, "theme": req.theme})
         if req.pinned is not None:
             conn.execute("UPDATE chat_members SET pinned=? WHERE chat_id=? AND user_id=?", (1 if req.pinned else 0, chat_id, user["id"]))
+            conn.commit()
+        if req.muted is not None:
+            conn.execute("UPDATE chat_members SET muted=? WHERE chat_id=? AND user_id=?", (1 if req.muted else 0, chat_id, user["id"]))
             conn.commit()
     finally:
         conn.close()
@@ -1497,6 +1879,31 @@ def get_messages(
     return {"messages": msgs, "has_more": has_more}
 
 
+@app.delete("/api/chats/{chat_id}/messages")
+async def clear_chat_messages(chat_id: int, user=Depends(get_current_user)):
+    conn = get_conn()
+    media_urls: List[str] = []
+    try:
+        ch = conn.execute("SELECT type FROM chats WHERE id=?", (chat_id,)).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+        mem = _require_chat_member(conn, chat_id, user["id"])
+        if ch["type"] != "dm" and mem["role"] not in {"owner", "admin"}:
+            raise HTTPException(status_code=403, detail="Очистить историю группы или канала могут только админы")
+        rows = conn.execute("SELECT media_url FROM messages WHERE chat_id=? AND is_deleted=0", (chat_id,)).fetchall()
+        media_urls = [r["media_url"] for r in rows if r["media_url"]]
+        conn.execute("UPDATE messages SET is_deleted=1, text='', media_url='' WHERE chat_id=?", (chat_id,))
+        conn.execute("UPDATE chats SET pinned_msg_id=NULL WHERE id=?", (chat_id,))
+        member_ids = _chat_member_ids(conn, chat_id)
+        conn.commit()
+    finally:
+        conn.close()
+    for url in media_urls:
+        _remove_local_upload(url)
+    await hub.send_to_users(member_ids, {"type": "chat:cleared", "chat_id": chat_id})
+    return {"ok": True}
+
+
 @app.post("/api/chats/{chat_id}/messages")
 async def send_message(
     chat_id: int,
@@ -1508,10 +1915,10 @@ async def send_message(
     file: Optional[UploadFile] = File(default=None),
     user=Depends(get_current_user),
 ):
-    if kind not in {"text", "image", "video", "voice", "video_note", "secret_image", "shared_post"}:
+    if kind not in {"text", "image", "video", "voice", "video_note", "secret_image", "shared_post", "call"}:
         raise HTTPException(status_code=400, detail="Недопустимый тип сообщения")
     clean_text = text.strip()[:4000]
-    safe_duration = max(0, min(3600, int(duration_sec or 0)))
+    safe_duration = max(0, min(36000, int(duration_sec or 0)))
 
     conn = get_conn()
     try:
@@ -1519,6 +1926,11 @@ async def send_message(
         if not chat:
             raise HTTPException(status_code=404, detail="Чат не найден")
         mem = _require_chat_member(conn, chat_id, user["id"])
+        if chat["type"] == "dm":
+            mids = _chat_member_ids(conn, chat_id)
+            for peer_id in mids:
+                if peer_id != user["id"] and _is_blocked(conn, user["id"], peer_id):
+                    raise HTTPException(status_code=403, detail="Собеседник заблокирован")
         if chat["type"] == "channel" and mem["role"] not in {"owner", "admin"}:
             raise HTTPException(status_code=403, detail="В канал могут писать только админы")
         if reply_to_id is not None:
@@ -1700,14 +2112,17 @@ async def forward_message(message_id: int, req: ForwardReq, user=Depends(get_cur
 @app.post("/api/chats/{chat_id}/read")
 async def mark_chat_read(chat_id: int, user=Depends(get_current_user)):
     conn = get_conn()
-    _require_chat_member(conn, chat_id, user["id"])
-    last = conn.execute("SELECT MAX(id) as max_id FROM messages WHERE chat_id=?", (chat_id,)).fetchone()
-    max_id = last["max_id"] or 0
-    conn.execute("UPDATE chat_members SET last_read_msg_id=? WHERE chat_id=? AND user_id=?", (max_id, chat_id, user["id"]))
-    member_ids = _chat_member_ids(conn, chat_id)
-    conn.commit()
-    conn.close()
-    await hub.send_to_users(member_ids, {"type": "chat:read", "chat_id": chat_id, "user_id": user["id"], "last_read_msg_id": max_id})
+    try:
+        _require_chat_member(conn, chat_id, user["id"])
+        last = conn.execute("SELECT MAX(id) as max_id FROM messages WHERE chat_id=?", (chat_id,)).fetchone()
+        max_id = last["max_id"] or 0
+        conn.execute("UPDATE chat_members SET last_read_msg_id=? WHERE chat_id=? AND user_id=?", (max_id, chat_id, user["id"]))
+        member_ids = _chat_member_ids(conn, chat_id)
+        conn.commit()
+    finally:
+        conn.close()
+    if bool(_row_get(user, "privacy_read_receipts", 1)):
+        await hub.send_to_users(member_ids, {"type": "chat:read", "chat_id": chat_id, "user_id": user["id"], "last_read_msg_id": max_id})
     return {"ok": True, "last_read_msg_id": max_id}
 
 
@@ -1917,15 +2332,22 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
             elif ev_type in {"call:offer", "call:answer", "call:reject", "call:end"}:
                 target_uid = data.get("target_user_id")
                 if target_uid:
+                    tid_int = int(target_uid)
                     conn = get_conn()
+                    blocked = False
                     try:
                         u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+                        if ev_type == "call:offer":
+                            blocked = _is_blocked(conn, uid, tid_int)
                     finally:
                         conn.close()
+                    if blocked:
+                        await hub.send_to_users([uid], {"type": "call:reject", "from_user_id": tid_int, "reason": "blocked"})
+                        continue
                     out = {
                         "type": ev_type,
                         "from_user_id": uid,
-                        "from_user": _user_brief(u) if u else None,
+                        "from_user": _user_brief(u, tid_int) if u else None,
                     }
                     if "video" in data:
                         out["video"] = bool(data["video"])
@@ -1935,7 +2357,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                         out["answer"] = data["answer"]
                     if "reason" in data and isinstance(data["reason"], str):
                         out["reason"] = data["reason"][:32]
-                    await hub.send_to_users([int(target_uid)], out)
+                    await hub.send_to_users([tid_int], out)
 
             elif ev_type in {"watch:start", "watch:sync", "watch:react", "watch:end"}:
                 chat_id = data.get("chat_id")

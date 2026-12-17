@@ -7,6 +7,7 @@ interface Props {
   me: User;
   users: User[];
   posts: Post[];
+  initialQuery?: string;
   onBackToFeed: () => void;
   onRefreshUsers: (q?: string) => void;
   onFollowToggle: (userId: number, following: boolean) => void;
@@ -20,6 +21,7 @@ export const ExploreView: React.FC<Props> = ({
   me,
   users,
   posts,
+  initialQuery = '',
   onBackToFeed,
   onRefreshUsers,
   onFollowToggle,
@@ -28,11 +30,17 @@ export const ExploreView: React.FC<Props> = ({
   onOpenPostModal,
   onToast,
 }) => {
-  const [query, setQuery] = useState('');
+  const [query, setQuery] = useState(initialQuery);
+  const [filterTab, setFilterTab] = useState<'all' | 'people' | 'posts'>('all');
   const [searchUsers, setSearchUsers] = useState<User[] | null>(null);
   const [globalPosts, setGlobalPosts] = useState<Post[] | null>(null);
   const debounceRef = useRef<number | null>(null);
   const searchSeqRef = useRef(0);
+
+  useEffect(() => {
+    setQuery(initialQuery);
+    if (initialQuery) fetchFilteredUsers(initialQuery.replace(/^#/, ''));
+  }, [initialQuery]);
 
   useEffect(() => {
     let cancelled = false;
@@ -138,8 +146,27 @@ export const ExploreView: React.FC<Props> = ({
         </div>
       </header>
 
-      <div className="max-w-[900px] mx-auto px-3 sm:px-4 pt-4 pb-[calc(96px+env(safe-area-inset-bottom))] space-y-5">
-        {people.length > 0 && (
+      <div className="max-w-[900px] mx-auto px-3 sm:px-4 pt-4 pb-8 space-y-5">
+        <div className="flex items-center gap-2">
+          {([
+            { id: 'all', label: 'Всё' },
+            { id: 'people', label: 'Люди' },
+            { id: 'posts', label: 'Публикации' },
+          ] as const).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setFilterTab(t.id)}
+              className={`h-8 px-3.5 rounded-full text-[12.5px] font-medium transition ${
+                filterTab === t.id ? 'glass-btn-accent' : 'glass-btn text-tg-muted hover:text-tg-text'
+              }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+
+        {(filterTab === 'all' || filterTab === 'people') && people.length > 0 && (
           <div>
             <h2 className="text-[12px] font-medium uppercase tracking-wider text-tg-muted mb-2.5 px-1">
               Люди в Quki
@@ -194,6 +221,7 @@ export const ExploreView: React.FC<Props> = ({
           </div>
         )}
 
+        {(filterTab === 'all' || filterTab === 'posts') && (
         <div>
           <h2 className="text-[12px] font-medium uppercase tracking-wider text-tg-muted mb-2.5 px-1">
             Публикации
@@ -254,6 +282,7 @@ export const ExploreView: React.FC<Props> = ({
             </div>
           )}
         </div>
+        )}
       </div>
     </section>
   );

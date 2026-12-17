@@ -1,4 +1,5 @@
-// Pure Web Audio minimalist call sound engine (Telegram / iOS style, zero external files)
+// Pure Web Audio minimalist call & message sound engine (Telegram / iOS style, zero external files)
+import { getPrefs } from './prefs';
 
 let soundCtx: AudioContext | null = null;
 let loopTimer: number | null = null;
@@ -125,6 +126,7 @@ export function stopCallLoops() {
 
 /** Soft, airy Telegram-style incoming chime arpeggio */
 export function startIncomingRingtone() {
+  if (!getPrefs().callSounds) return;
   if (activeLoopKind === 'ringtone') return;
   stopCallLoops();
   activeLoopKind = 'ringtone';
@@ -149,6 +151,7 @@ export function startIncomingRingtone() {
 
 /** Classic soft outgoing ringback hum while waiting for peer to pick up */
 export function startOutgoingRingback() {
+  if (!getPrefs().callSounds) return;
   if (activeLoopKind === 'ringback') return;
   stopCallLoops();
   activeLoopKind = 'ringback';
@@ -167,6 +170,7 @@ export function startOutgoingRingback() {
 /** Crisp ascending two-note confirmation when call connects */
 export function playCallConnected() {
   stopCallLoops();
+  if (!getPrefs().callSounds) return;
   playTone(523.25, 0.0, 0.12, 0.12, 'sine');
   playTone(783.99, 0.09, 0.2, 0.13, 'sine');
 }
@@ -174,6 +178,7 @@ export function playCallConnected() {
 /** Soft descending hangup tone when call ends */
 export function playCallEnded() {
   stopCallLoops();
+  if (!getPrefs().callSounds) return;
   playTone(480, 0.0, 0.14, 0.12, 'sine', 420);
   playTone(340, 0.12, 0.24, 0.12, 'sine', 260);
 }
@@ -181,6 +186,7 @@ export function playCallEnded() {
 /** Triple short busy tone when call is rejected */
 export function playCallBusy() {
   stopCallLoops();
+  if (!getPrefs().callSounds) return;
   playTone(460, 0.0, 0.15, 0.11, 'sine');
   playTone(460, 0.24, 0.15, 0.11, 'sine');
   playTone(420, 0.48, 0.2, 0.1, 'sine');
@@ -188,9 +194,23 @@ export function playCallBusy() {
 
 /** Subtle tactile blip when toggling mic or camera */
 export function playToggleTick(enabled: boolean) {
+  if (!getPrefs().callSounds) return;
   if (enabled) {
     playTone(620, 0.0, 0.06, 0.055, 'sine', 760);
   } else {
     playTone(500, 0.0, 0.06, 0.055, 'sine', 380);
   }
+}
+
+/** Subtle Telegram-like whoosh pop on sending a message */
+export function playMessageSent() {
+  if (!getPrefs().messageSounds) return;
+  playTone(520, 0.0, 0.055, 0.055, 'sine', 840);
+}
+
+/** Warm glassy chime on receiving a message */
+export function playMessageReceived() {
+  if (!getPrefs().messageSounds) return;
+  playTone(659.25, 0.0, 0.09, 0.075, 'sine');
+  playTone(880, 0.07, 0.13, 0.065, 'sine');
 }

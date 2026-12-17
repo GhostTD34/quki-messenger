@@ -3,6 +3,7 @@ import {
   BadgeCheck,
   ChevronLeft,
   ChevronRight,
+  Eye,
   Send,
   Star,
   Trash2,
@@ -12,7 +13,7 @@ import {
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatRelative } from '../lib/format';
-import type { StoryGroup, User } from '../types';
+import type { StoryGroup, StoryViewerItem, User } from '../types';
 
 interface Props {
   me: User;
@@ -29,6 +30,9 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
   const [paused, setPaused] = useState(false);
   const [muted, setMuted] = useState(false);
   const [reply, setReply] = useState('');
+  const [viewersOpen, setViewersOpen] = useState(false);
+  const [viewers, setViewers] = useState<StoryViewerItem[]>([]);
+  const [viewersLoading, setViewersLoading] = useState(false);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const pointerDownAt = useRef<number>(0);
@@ -337,11 +341,80 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
               </form>
             </>
           ) : (
-            <div className="text-center text-[12px] text-white/75">
-              Просмотров: {story.views_count ?? 0}
+            <div className="flex justify-center">
+              <button
+                type="button"
+                onClick={async () => {
+                  setViewersOpen(true);
+                  setPaused(true);
+                  setViewersLoading(true);
+                  try {
+                    const res = await api<{ viewers: StoryViewerItem[] }>(`/api/stories/${story.id}/views`);
+                    setViewers(res.viewers || []);
+                  } catch (err: any) {
+                    onToast(err.message);
+                  } finally {
+                    setViewersLoading(false);
+                  }
+                }}
+                className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full glass-dark-pill hover:bg-white/15 text-[12.5px] text-white/90 transition"
+              >
+                <Eye className="w-3.5 h-3.5" />
+                Просмотров: {story.views_count ?? 0}
+              </button>
             </div>
           )}
         </div>
+
+        {/* Viewers Bottom Sheet */}
+        {viewersOpen && isMine && (
+          <div
+            className="absolute inset-0 z-30 bg-black/60 backdrop-blur-sm flex items-end"
+            onClick={() => {
+              setViewersOpen(false);
+              setPaused(false);
+            }}
+          >
+            <div
+              className="w-full max-h-[60%] rounded-t-3xl glass-modal p-4 flex flex-col gap-3 text-tg-text"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="flex items-center justify-between border-b border-black/5 dark:border-white/10 pb-2">
+                <span className="text-[14.5px] font-semibold">Просмотры ({viewers.length})</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setViewersOpen(false);
+                    setPaused(false);
+                  }}
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <div className="overflow-y-auto space-y-2">
+                {viewersLoading ? (
+                  <div className="py-6 text-center text-[13px] text-tg-muted">Загрузка...</div>
+                ) : viewers.length === 0 ? (
+                  <div className="py-6 text-center text-[13px] text-tg-muted">Пока никто не посмотрел</div>
+                ) : (
+                  viewers.map((v) => (
+                    <div key={v.user.id} className="flex items-center justify-between py-1">
+                      <div className="flex items-center gap-2.5">
+                        <img src={v.user.avatar_url} alt="" className="w-8 h-8 rounded-full object-cover" />
+                        <div>
+                          <div className="text-[13px] font-medium">{v.user.display_name}</div>
+                          <div className="text-[11px] text-tg-muted">@{v.user.username}</div>
+                        </div>
+                      </div>
+                      <span className="text-[11.5px] text-tg-muted">{formatRelative(v.viewed_at)}</span>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
       {/* Desktop Outer Next Arrow */}

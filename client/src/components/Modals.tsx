@@ -1,20 +1,25 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   BadgeCheck,
+  Bell,
   Check,
   Clapperboard,
+  Heart,
   Image as ImageIcon,
   Megaphone,
+  MessageCircle,
   MessageSquarePlus,
   Send,
   Sparkles,
   Star,
+  Trash2,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatRelative } from '../lib/format';
-import type { Chat, Message, Note, Post, PostComment, User } from '../types';
+import type { Chat, Message, Note, NotificationItem, Post, PostComment, User } from '../types';
 
 const modalCloseStack: Array<{ id: string; close: () => void }> = [];
 
@@ -99,7 +104,8 @@ export const QuickCreateModal: React.FC<{
   onPickClip: () => void;
   onPickStory: () => void;
   onPickNote: () => void;
-}> = ({ onClose, onPickPost, onPickClip, onPickStory, onPickNote }) => (
+  onPickChat?: () => void;
+}> = ({ onClose, onPickPost, onPickClip, onPickStory, onPickNote, onPickChat }) => (
   <ModalShell title="Создать" onClose={onClose} maxWidth="max-w-[380px]">
     <div className="space-y-1.5">
       {[
@@ -127,6 +133,16 @@ export const QuickCreateModal: React.FC<{
           desc: 'Короткий статус облачком над аватаром',
           onClick: onPickNote,
         },
+        ...(onPickChat
+          ? [
+              {
+                Icon: Users,
+                title: 'Новый чат / Группа / Канал',
+                desc: 'Начать переписку или создать канал',
+                onClick: onPickChat,
+              },
+            ]
+          : []),
       ].map(({ Icon, title, desc, onClick }) => (
         <button
           key={title}
@@ -954,12 +970,13 @@ export const NoteModal: React.FC<{
 /* ==================== COMMENTS MODAL / NON-BLOCKING QUKIS DRAWER ==================== */
 export const CommentsModal: React.FC<{
   post: Post;
+  meId?: number;
   drawer?: boolean;
   onClose: () => void;
   onCountChange: (count: number) => void;
   onOpenProfile: (username: string) => void;
   onToast: (m: string) => void;
-}> = ({ post, drawer = false, onClose, onCountChange, onOpenProfile, onToast }) => {
+}> = ({ post, meId, drawer = false, onClose, onCountChange, onOpenProfile, onToast }) => {
   const [comments, setComments] = useState<PostComment[]>([]);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
@@ -1040,6 +1057,26 @@ export const CommentsModal: React.FC<{
                 <span className="text-tg-text/95">{c.text}</span>
                 <div className="text-[11px] text-tg-subtle mt-0.5">{formatRelative(c.created_at)}</div>
               </div>
+              {meId && (c.author.id === meId || post.user_id === meId) && (
+                <button
+                  type="button"
+                  aria-label="Удалить комментарий"
+                  onClick={async () => {
+                    try {
+                      const res = await api<{ comments_count: number }>(`/api/comments/${c.id}`, {
+                        method: 'DELETE',
+                      });
+                      setComments((prev) => prev.filter((x) => x.id !== c.id));
+                      onCountChange(res.comments_count);
+                    } catch (err: any) {
+                      onToast(err.message);
+                    }
+                  }}
+                  className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-rose-500 hover:bg-tg-hover shrink-0"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
           ))
         )}
@@ -1150,6 +1187,7 @@ export const EditProfileModal: React.FC<{
   onSaved: (user: User) => void;
   onToast: (m: string) => void;
 }> = ({ profile, onClose, onSaved, onToast }) => {
+  const [username, setUsername] = useState(profile.username);
   const [displayName, setDisplayName] = useState(profile.display_name);
   const [bio, setBio] = useState(profile.bio || '');
   const [avFile, setAvFile] = useState<File | null>(null);
@@ -1165,9 +1203,14 @@ export const EditProfileModal: React.FC<{
 
   const save = async () => {
     if (busy) return;
+    const cleanUser = username.trim().replace(/^@/, '').toLowerCase();
+    if (!/^[a-z0-9_]{3,24}$/.test(cleanUser)) {
+      return onToast('Логин: 3–24 латинских символа, цифры или _');
+    }
     if (!displayName.trim()) return onToast('Введите имя');
     setBusy(true);
     const fd = new FormData();
+    fd.append('username', cleanUser);
     fd.append('display_name', displayName.trim());
     fd.append('bio', bio.trim());
     if (avFile) fd.append('avatar', avFile);
@@ -1207,19 +1250,34 @@ export const EditProfileModal: React.FC<{
           />
         </label>
       </div>
-      <input
-        value={displayName}
-        onChange={(e) => setDisplayName(e.target.value)}
-        placeholder="Имя"
-        className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
-      />
-      <textarea
-        rows={3}
-        value={bio}
-        onChange={(e) => setBio(e.target.value)}
-        placeholder="О себе"
-        className="w-full p-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none resize-none"
-      />
+      <div>
+        <label className="text-[11.5px] text-tg-muted block mb-1">@username</label>
+        <input
+          value={username}
+          onChange={(e) => setUsername(e.target.value)}
+          placeholder="username"
+          className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
+        />
+      </div>
+      <div>
+        <label className="text-[11.5px] text-tg-muted block mb-1">Имя</label>
+        <input
+          value={displayName}
+          onChange={(e) => setDisplayName(e.target.value)}
+          placeholder="Имя"
+          className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
+        />
+      </div>
+      <div>
+        <label className="text-[11.5px] text-tg-muted block mb-1">О себе</label>
+        <textarea
+          rows={3}
+          value={bio}
+          onChange={(e) => setBio(e.target.value)}
+          placeholder="О себе"
+          className="w-full p-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none resize-none"
+        />
+      </div>
       <button
         type="button"
         disabled={busy}
@@ -1228,6 +1286,165 @@ export const EditProfileModal: React.FC<{
       >
         Сохранить
       </button>
+    </ModalShell>
+  );
+};
+
+/* ==================== ACTIVITY / NOTIFICATIONS MODAL ==================== */
+export const NotificationsModal: React.FC<{
+  notifications: NotificationItem[];
+  onClose: () => void;
+  onMarkAllRead: () => void;
+  onOpenProfile: (username: string) => void;
+  onOpenChatId: (chatId: number) => void;
+}> = ({ notifications, onClose, onMarkAllRead, onOpenProfile, onOpenChatId }) => {
+  useEffect(() => {
+    onMarkAllRead();
+  }, []);
+
+  const iconForKind = (kind: string) => {
+    if (kind === 'like') return <Heart className="w-4 h-4 text-rose-500 fill-rose-500" />;
+    if (kind === 'comment') return <MessageCircle className="w-4 h-4 text-sky-500" />;
+    if (kind === 'follow') return <UserPlus className="w-4 h-4 text-emerald-500" />;
+    if (kind === 'story_reply') return <Sparkles className="w-4 h-4 text-amber-500" />;
+    return <Bell className="w-4 h-4 text-tg-accent" />;
+  };
+
+  return (
+    <ModalShell title="Уведомления" onClose={onClose}>
+      {notifications.length === 0 ? (
+        <div className="py-10 text-center space-y-2">
+          <div className="w-12 h-12 rounded-2xl glass-btn mx-auto flex items-center justify-center text-tg-muted">
+            <Bell className="w-5 h-5" />
+          </div>
+          <div className="text-[13.5px] font-medium text-tg-text">Пока тихо</div>
+          <div className="text-[12px] text-tg-muted">Лайки, комментарии и новые подписчики появятся здесь</div>
+        </div>
+      ) : (
+        <div className="space-y-1.5 max-h-[380px] overflow-y-auto">
+          {notifications.map((n) => (
+            <button
+              key={n.id}
+              type="button"
+              onClick={() => {
+                onClose();
+                if (n.kind === 'story_reply' && n.entity_id) {
+                  onOpenChatId(n.entity_id);
+                } else if (n.actor) {
+                  onOpenProfile(n.actor.username);
+                }
+              }}
+              className="w-full flex items-center gap-3 p-2.5 rounded-2xl glass-card hover:brightness-105 text-left transition"
+            >
+              <div className="relative shrink-0">
+                <img
+                  src={n.actor?.avatar_url || '/assets/quki-logo.png'}
+                  alt=""
+                  className="w-10 h-10 rounded-full object-cover"
+                />
+                <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-tg-sidebar border border-tg-border flex items-center justify-center">
+                  {iconForKind(n.kind)}
+                </span>
+              </div>
+              <div className="flex-1 min-w-0">
+                <div className="text-[13px] text-tg-text leading-snug">
+                  <span className="font-semibold mr-1">{n.actor?.display_name || 'Кто-то'}</span>
+                  <span className="text-tg-muted">
+                    {n.kind === 'comment'
+                      ? `прокомментировал(а): «${n.text}»`
+                      : n.kind === 'story_reply'
+                      ? `ответил(а) на сторис: «${n.text}»`
+                      : n.text}
+                  </span>
+                </div>
+                <div className="text-[11px] text-tg-subtle mt-0.5">{formatRelative(n.created_at)}</div>
+              </div>
+            </button>
+          ))}
+        </div>
+      )}
+    </ModalShell>
+  );
+};
+
+/* ==================== USER LIST MODAL (FOLLOWERS / FOLLOWING / LIKES) ==================== */
+export const UserListModal: React.FC<{
+  title: string;
+  endpoint: string;
+  onClose: () => void;
+  onOpenProfile: (username: string) => void;
+  onToast: (m: string) => void;
+}> = ({ title, endpoint, onClose, onOpenProfile, onToast }) => {
+  const [users, setUsers] = useState<User[]>([]);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let cancelled = false;
+    setLoading(true);
+    api<{ users: User[] }>(endpoint)
+      .then((res) => {
+        if (!cancelled) setUsers(res.users || []);
+      })
+      .catch((err: any) => onToast(err.message))
+      .finally(() => {
+        if (!cancelled) setLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [endpoint]);
+
+  const toggleFollow = async (u: User) => {
+    try {
+      const res = await api<{ following: boolean }>(`/api/users/${u.id}/follow`, { method: 'POST' });
+      setUsers((prev) => prev.map((x) => (x.id === u.id ? { ...x, following: res.following } : x)));
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  return (
+    <ModalShell title={title} onClose={onClose}>
+      {loading ? (
+        <div className="py-10 text-center text-[13px] text-tg-muted">Загрузка...</div>
+      ) : users.length === 0 ? (
+        <div className="py-10 text-center text-[13px] text-tg-muted">Список пока пуст</div>
+      ) : (
+        <div className="space-y-1.5 max-h-[360px] overflow-y-auto">
+          {users.map((u) => (
+            <div key={u.id} className="flex items-center justify-between gap-2 p-2 rounded-2xl hover:bg-tg-hover">
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onOpenProfile(u.username);
+                }}
+                className="flex items-center gap-2.5 min-w-0 text-left flex-1"
+              >
+                <img src={u.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-medium text-tg-text flex items-center gap-1 truncate">
+                    <span className="truncate">{u.display_name}</span>
+                    {u.is_verified && <BadgeCheck className="w-3.5 h-3.5 text-tg-accent shrink-0" />}
+                  </div>
+                  <div className="text-[12px] text-tg-muted truncate">@{u.username}</div>
+                </div>
+              </button>
+              {!u.is_me && (
+                <button
+                  type="button"
+                  onClick={() => toggleFollow(u)}
+                  className={`h-8 px-3 rounded-xl text-[12px] font-medium shrink-0 ${
+                    u.following ? 'glass-btn text-tg-text' : 'glass-btn-accent'
+                  }`}
+                >
+                  {u.following ? 'Читаю' : 'Подписаться'}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
     </ModalShell>
   );
 };

@@ -7,14 +7,13 @@ import {
   Heart,
   MessageCircle,
   Music2,
-  Pause,
   Play,
-  Plus,
   Send,
   Volume2,
   VolumeX,
 } from 'lucide-react';
 import { api } from '../lib/api';
+import { getPrefs } from '../lib/prefs';
 import type { Post, User } from '../types';
 
 interface Props {
@@ -56,7 +55,7 @@ export const ClipsView: React.FC<Props> = ({
   const lastTapRef = useRef<number>(0);
 
   const [activeIdx, setActiveIdx] = useState(0);
-  const [muted, setMuted] = useState(true);
+  const [muted, setMuted] = useState(() => !getPrefs().qukisUnmuted);
   const [pausedIds, setPausedIds] = useState<Record<number, boolean>>({});
   const [progressById, setProgressById] = useState<Record<number, number>>({});
   const [burstId, setBurstId] = useState<number | null>(null);
@@ -229,13 +228,6 @@ export const ClipsView: React.FC<Props> = ({
             >
               {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
-            <button
-              type="button"
-              onClick={onCreateClip}
-              className="inline-flex items-center gap-1.5 h-9 px-3.5 rounded-full glass-dark-pill hover:bg-white/15 text-[13px] font-medium transition"
-            >
-              <Plus className="w-4 h-4" /> Qukis
-            </button>
           </div>
         </div>
       </header>
@@ -290,7 +282,7 @@ export const ClipsView: React.FC<Props> = ({
             return (
               <div
                 key={clip.id}
-                className="h-full w-full snap-start flex items-center justify-center sm:pt-3 sm:pb-[calc(86px+env(safe-area-inset-bottom))]"
+                className="h-full w-full snap-start flex items-center justify-center sm:py-4"
               >
                 <div className="relative w-full h-full sm:w-auto sm:aspect-[9/16] sm:max-h-full sm:rounded-3xl overflow-hidden bg-[#111] sm:border sm:border-white/15 shadow-2xl">
                   {/* Visual / Video Layer */}
@@ -363,8 +355,8 @@ export const ClipsView: React.FC<Props> = ({
                     </div>
                   )}
 
-                  {/* Bottom Scrim + Author / Caption (cleared above floating SocialDock on mobile) */}
-                  <div className="absolute inset-x-0 bottom-0 p-4 pb-[calc(102px+env(safe-area-inset-bottom))] sm:pb-6 pr-16 pt-24 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none">
+                  {/* Bottom Scrim + Author / Caption */}
+                  <div className="absolute inset-x-0 bottom-0 p-4 pb-6 pr-16 pt-24 bg-gradient-to-t from-black/85 via-black/40 to-transparent pointer-events-none">
                     <div className="flex items-center gap-2.5 mb-2 pointer-events-auto">
                       <button
                         type="button"
@@ -416,7 +408,7 @@ export const ClipsView: React.FC<Props> = ({
                   </div>
 
                   {/* Right Vertical Liquid Glass Action Rail */}
-                  <div className="absolute right-3 bottom-[calc(102px+env(safe-area-inset-bottom))] sm:bottom-6 z-10 flex flex-col items-center gap-3.5">
+                  <div className="absolute right-3 bottom-6 z-10 flex flex-col items-center gap-3.5">
                     <button
                       type="button"
                       onClick={() => toggleLike(clip, false)}
@@ -473,22 +465,13 @@ export const ClipsView: React.FC<Props> = ({
                         strokeWidth={1.8}
                       />
                     </button>
-
-                    <button
-                      type="button"
-                      onClick={() => togglePause(clip.id)}
-                      aria-label={isPaused ? 'Продолжить' : 'Пауза'}
-                      className="w-9 h-9 rounded-full glass-dark-pill-flat hover:bg-white/15 flex items-center justify-center text-white/90"
-                    >
-                      {isPaused ? <Play className="w-3.5 h-3.5" /> : <Pause className="w-3.5 h-3.5" />}
-                    </button>
                   </div>
 
                   {/* Interactive Bottom Playback Scrubber Bar */}
                   <div
                     onClick={(e) => handleSeek(clip, e)}
                     title="Перемотать"
-                    className="absolute bottom-[calc(82px+env(safe-area-inset-bottom))] sm:bottom-0 inset-x-0 h-2.5 flex items-end cursor-pointer z-20 group/bar"
+                    className="absolute bottom-0 inset-x-0 h-2.5 flex items-end cursor-pointer z-20 group/bar"
                   >
                     <div className="w-full h-[2.5px] group-hover/bar:h-[4px] bg-white/25 transition-all">
                       <div

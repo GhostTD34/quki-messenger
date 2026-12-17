@@ -1,17 +1,22 @@
-import React, { useEffect, useId, useRef, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
   BadgeCheck,
+  Ban,
+  Bookmark,
   Check,
   CheckCheck,
   CircleDot,
+  Copy,
+  Eraser,
   Eye,
   Flame,
   Forward,
+  Info,
   Megaphone,
   Mic,
-  Palette,
+  MoreVertical,
   Paperclip,
   Pause,
   Pencil,
@@ -21,6 +26,9 @@ import {
   Reply,
   Search,
   Send,
+  Settings,
+  Smile,
+  SquarePen,
   Trash2,
   Tv,
   Users,
@@ -30,7 +38,10 @@ import {
   X,
 } from 'lucide-react';
 import { api, socket } from '../lib/api';
+import { playMessageSent } from '../lib/callSounds';
 import { formatDateDivider, formatRelative, formatTime, messagePreview, ruPlural } from '../lib/format';
+import { getDraft, getPrefs, setDraft } from '../lib/prefs';
+import { RichText } from '../lib/richText';
 import type { Chat, Message, Post, User } from '../types';
 import { QukiLogo } from './QukiLogo';
 
@@ -45,12 +56,18 @@ interface Props {
   onLoadOlder: () => void;
   onBackMobile: () => void;
   onRefreshChats: () => void;
+  onDraftChange?: (chatId: number, text: string) => void;
   onOpenProfile: (username: string) => void;
   onOpenGroupInfo: (chat: Chat) => void;
   onOpenPostModal: (post: Post) => void;
   onForwardMessage: (msg: Message) => void;
   onStartCall: (targetUser: User, video: boolean) => void;
   onStartWatchTogether: (chat: Chat) => void;
+  onHashtagClick?: (tag: string) => void;
+  onNewChat?: () => void;
+  onOpenSaved?: () => void;
+  onOpenFeed?: () => void;
+  onOpenSettings?: () => void;
   onBurnPhoto: (msgId: number) => void;
   onZoomImage: (url: string) => void;
   onToast: (msg: string) => void;
@@ -69,6 +86,19 @@ const CHAT_THEMES: Array<{
 ];
 
 const QUICK_REACTIONS = ['❤️', '🔥', '👍', '😂'];
+const EXTRA_REACTIONS = ['❤️', '🔥', '👍', '😂', '😮', '😢', '👏', '🎉', '🙏', '💯', '🤩', '🫡'];
+const COMPOSER_EMOJIS = [
+  '😀', '😂', '🥹', '😍', '🤩', '😎', '🥳', '🤔',
+  '😴', '😭', '🤯', '🫡', '❤️', '🧡', '💙', '🔥',
+  '✨', '💯', '👍', '👎', '👏', '🙏', '🤝', '🎉',
+  '🚀', '🎧', '☕', '🌙', '⚡', '💎', '📍', '👀',
+];
+
+function isBigEmojiText(t: string): boolean {
+  const s = t.trim();
+  if (!s || s.length > 14 || /[a-zA-Zа-яА-ЯёЁ0-9\s]/.test(s)) return false;
+  return /^(?:\p{Extended_Pictographic}|\uFE0F|\u200D){1,3}$/u.test(s);
+}
 
 const SENDER_COLORS = [
   'text-sky-600 dark:text-sky-400',
@@ -94,6 +124,23 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
   const [playing, setPlaying] = useState(false);
   const [progress, setProgress] = useState(0);
   const [curTime, setCurTime] = useState(0);
+  const [rate, setRate] = useState<1 | 1.5 | 2>(1);
+
+  const bars = useMemo(() => {
+    let seed = 0;
+    for (let i = 0; i < url.length; i++) seed = (seed * 31 + url.charCodeAt(i)) | 0;
+    return Array.from({ length: 18 }, (_, idx) => {
+      seed = (seed * 1664525 + 1013904223 + idx) | 0;
+      return 28 + (Math.abs(seed) % 68);
+    });
+  }, [url]);
+
+  const cycleRate = (e: React.MouseEvent) => {
+    e.stopPropagation();
+    const next: 1 | 1.5 | 2 = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1;
+    setRate(next);
+    if (audioRef.current) audioRef.current.playbackRate = next;
+  };
 
   useEffect(() => {
     const onOther = (e: Event) => {
@@ -136,7 +183,6 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
     setProgress(ratio * 100);
   };
 
-  const bars = [35, 65, 90, 50, 80, 45, 95, 70, 40, 85, 60, 75, 45, 90, 55, 40, 70, 50];
   const displaySec = playing ? Math.floor(curTime) : duration || 3;
   const fmt = `${Math.floor(displaySec / 60)}:${String(displaySec % 60).padStart(2, '0')}`;
 
@@ -208,7 +254,16 @@ const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> =
             );
           })}
         </div>
-        <div className="text-[11px] opacity-75 leading-none mt-0.5">{fmt}</div>
+        <div className="flex items-center justify-between text-[11px] opacity-75 leading-none mt-0.5">
+          <span>{fmt}</span>
+          <button
+            type="button"
+            onClick={cycleRate}
+            className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/15 font-semibold hover:opacity-100"
+          >
+            {rate}×
+          </button>
+        </div>
       </div>
     </div>
   );
@@ -350,12 +405,18 @@ export const ChatWindow: React.FC<Props> = ({
   onLoadOlder,
   onBackMobile,
   onRefreshChats,
+  onDraftChange,
   onOpenProfile,
   onOpenGroupInfo,
   onOpenPostModal,
   onForwardMessage,
   onStartCall,
   onStartWatchTogether,
+  onHashtagClick,
+  onNewChat,
+  onOpenSaved,
+  onOpenFeed,
+  onOpenSettings,
   onBurnPhoto,
   onZoomImage,
   onToast,
@@ -364,7 +425,11 @@ export const ChatWindow: React.FC<Props> = ({
   const [replyTo, setReplyTo] = useState<Message | null>(null);
   const [editingMsg, setEditingMsg] = useState<Message | null>(null);
   const [secretMode, setSecretMode] = useState(false);
-  const [themeOpen, setThemeOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const [emojiOpen, setEmojiOpen] = useState(false);
+  const [moreReactId, setMoreReactId] = useState<number | null>(null);
+  const [pendingMedia, setPendingMedia] = useState<{ file: File; url: string; isVideo: boolean } | null>(null);
+  const [dragOver, setDragOver] = useState(false);
   const [activeActionMsgId, setActiveActionMsgId] = useState<number | null>(null);
   const [showScrollBtn, setShowScrollBtn] = useState(false);
 
@@ -395,8 +460,18 @@ export const ChatWindow: React.FC<Props> = ({
   const activeChatIdRef = useRef<number | null>(chat?.id ?? null);
   activeChatIdRef.current = chat?.id ?? null;
   const themeWrapRef = useRef<HTMLDivElement>(null);
+  const emojiWrapRef = useRef<HTMLDivElement>(null);
   const recStartingRef = useRef(false);
   const recAutoStopRef = useRef<number | null>(null);
+  const pendingUrlRef = useRef<string | null>(null);
+
+  const clearPendingMedia = () => {
+    if (pendingUrlRef.current) {
+      URL.revokeObjectURL(pendingUrlRef.current);
+      pendingUrlRef.current = null;
+    }
+    setPendingMedia(null);
+  };
 
   const cleanupRecording = () => {
     if (recAutoStopRef.current) {
@@ -423,14 +498,18 @@ export const ChatWindow: React.FC<Props> = ({
   useEffect(() => {
     setReplyTo(null);
     setEditingMsg(null);
-    setText('');
+    setText(chat ? getDraft(chat.id) : '');
     setSecretMode(false);
-    setThemeOpen(false);
+    setMenuOpen(false);
+    setEmojiOpen(false);
+    setMoreReactId(null);
+    clearPendingMedia();
     setSearchOpen(false);
     setSearchQuery('');
     setSearchResults(null);
     setActiveActionMsgId(null);
     return () => {
+      clearPendingMedia();
       cleanupRecording();
       if (typingTimer.current) window.clearTimeout(typingTimer.current);
     };
@@ -445,10 +524,12 @@ export const ChatWindow: React.FC<Props> = ({
   }, [recordingMode]);
 
   useEffect(() => {
-    if (!themeOpen && activeActionMsgId === null && !searchOpen) return;
+    if (!menuOpen && !emojiOpen && activeActionMsgId === null && !searchOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setThemeOpen(false);
+        setMenuOpen(false);
+        setEmojiOpen(false);
+        setMoreReactId(null);
         setActiveActionMsgId(null);
         if (searchOpen) {
           setSearchOpen(false);
@@ -458,8 +539,11 @@ export const ChatWindow: React.FC<Props> = ({
       }
     };
     const onDown = (e: PointerEvent) => {
-      if (themeOpen && !themeWrapRef.current?.contains(e.target as Node)) {
-        setThemeOpen(false);
+      if (menuOpen && !themeWrapRef.current?.contains(e.target as Node)) {
+        setMenuOpen(false);
+      }
+      if (emojiOpen && !emojiWrapRef.current?.contains(e.target as Node)) {
+        setEmojiOpen(false);
       }
     };
     window.addEventListener('keydown', onKey);
@@ -468,7 +552,7 @@ export const ChatWindow: React.FC<Props> = ({
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onDown);
     };
-  }, [themeOpen, activeActionMsgId, searchOpen]);
+  }, [menuOpen, emojiOpen, activeActionMsgId, searchOpen]);
 
   useEffect(() => {
     if (recordingMode === 'none') {
@@ -541,27 +625,74 @@ export const ChatWindow: React.FC<Props> = ({
     ta.style.height = `${Math.min(120, Math.max(24, ta.scrollHeight))}px`;
   }, [text]);
 
+  const prefs = getPrefs();
+  const wpClass =
+    prefs.wallpaper === 'dots'
+      ? 'wp-dots'
+      : prefs.wallpaper === 'clean'
+      ? 'wp-clean'
+      : prefs.wallpaper === 'aurora'
+      ? 'wp-aurora'
+      : 'wp-ambient';
+
   if (!chat) {
     return (
-      <div className="flex-1 h-full tg-wallpaper flex flex-col items-center justify-center p-6 text-center select-none">
-        <div className="p-2 rounded-3xl glass-card mb-4">
-          <QukiLogo size={54} className="rounded-2xl opacity-95" />
-        </div>
-        <div className="px-4 py-1.5 rounded-full glass-pill text-[13px] text-tg-muted">
-          Выберите чат, чтобы начать общение
+      <div className={`flex-1 h-full ${wpClass} flex flex-col items-center justify-center p-6 text-center select-none`}>
+        <div className="glass-card rounded-3xl p-6 max-w-[380px] w-full space-y-4">
+          <div className="p-2 rounded-3xl glass-btn w-fit mx-auto">
+            <QukiLogo size={54} className="rounded-2xl opacity-95" />
+          </div>
+          <div>
+            <h2 className="text-[17px] font-semibold text-tg-text">Добро пожаловать в Quki</h2>
+            <p className="text-[13px] text-tg-muted mt-1">
+              Выберите диалог слева или перейдите в нужное действие
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-2 pt-1">
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="h-9 px-3 rounded-xl glass-btn-accent text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5"
+            >
+              <SquarePen className="w-3.5 h-3.5" /> Новый чат
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSaved}
+              className="h-9 px-3 rounded-xl glass-btn text-[12.5px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
+            >
+              <Bookmark className="w-3.5 h-3.5 text-tg-accent" /> Избранное
+            </button>
+            <button
+              type="button"
+              onClick={onOpenFeed}
+              className="h-9 px-3 rounded-xl glass-btn text-[12.5px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
+            >
+              <Eye className="w-3.5 h-3.5" /> Лента
+            </button>
+            <button
+              type="button"
+              onClick={onOpenSettings}
+              className="h-9 px-3 rounded-xl glass-btn text-[12.5px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
+            >
+              <Settings className="w-3.5 h-3.5" /> Настройки
+            </button>
+          </div>
         </div>
       </div>
     );
   }
 
   const isChannel = chat.type === 'channel';
-  const isOnline = chat.type === 'dm' && chat.other_user && onlineUsers.has(chat.other_user.id);
+  const isOnline = chat.type === 'dm' && !chat.is_saved && chat.other_user && onlineUsers.has(chat.other_user.id);
   const canSend = !(isChannel && !['owner', 'admin'].includes(chat.role));
   const displayedMessages = searchResults !== null ? searchResults : messages;
 
   let subtitle = '';
   let subHighlight = false;
-  if (typingNames.length) {
+  if (chat.is_saved) {
+    subtitle = 'ваши сохранённые заметки и файлы';
+  } else if (typingNames.length) {
     subtitle = `${typingNames.join(', ')} печатает...`;
     subHighlight = true;
   } else if (chat.type === 'dm') {
@@ -605,8 +736,43 @@ export const ChatWindow: React.FC<Props> = ({
     if (el && nearBottomRef.current) el.scrollTop = el.scrollHeight;
   };
 
+  const stageAttachment = (file: File) => {
+    if (file.size > 20 * 1024 * 1024) {
+      return onToast('Файл слишком большой (максимум 20 МБ)');
+    }
+    if (pendingUrlRef.current) URL.revokeObjectURL(pendingUrlRef.current);
+    const url = URL.createObjectURL(file);
+    pendingUrlRef.current = url;
+    setPendingMedia({ file, url, isVideo: file.type.startsWith('video/') });
+  };
+
   const submitText = async () => {
     const trimmed = text.trim();
+
+    if (pendingMedia && !editingMsg) {
+      const { file, isVideo } = pendingMedia;
+      const kind = secretMode && !isVideo ? 'secret_image' : isVideo ? 'video' : 'image';
+      const fd = new FormData();
+      fd.append('file', file);
+      fd.append('kind', kind);
+      if (trimmed) fd.append('text', trimmed);
+      if (replyTo) fd.append('reply_to_id', String(replyTo.id));
+      clearPendingMedia();
+      setText('');
+      setDraft(chat.id, '');
+      onDraftChange?.(chat.id, '');
+      setReplyTo(null);
+      setSecretMode(false);
+      socket.send({ type: 'typing', chat_id: chat.id, is_typing: false });
+      try {
+        await api(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
+        playMessageSent();
+      } catch (err: any) {
+        onToast(err.message);
+      }
+      return;
+    }
+
     if (!trimmed) return;
 
     if (editingMsg) {
@@ -622,6 +788,8 @@ export const ChatWindow: React.FC<Props> = ({
     }
 
     setText('');
+    setDraft(chat.id, '');
+    onDraftChange?.(chat.id, '');
     socket.send({ type: 'typing', chat_id: chat.id, is_typing: false });
     const fd = new FormData();
     fd.append('kind', 'text');
@@ -630,6 +798,7 @@ export const ChatWindow: React.FC<Props> = ({
     setReplyTo(null);
     try {
       await api(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
+      playMessageSent();
     } catch (err: any) {
       onToast(err.message);
     }
@@ -638,6 +807,8 @@ export const ChatWindow: React.FC<Props> = ({
   const handleTyping = (val: string) => {
     setText(val);
     if (editingMsg) return;
+    setDraft(chat.id, val);
+    onDraftChange?.(chat.id, val);
     socket.send({ type: 'typing', chat_id: chat.id, is_typing: true });
     if (typingTimer.current) window.clearTimeout(typingTimer.current);
     typingTimer.current = window.setTimeout(() => {
@@ -645,25 +816,11 @@ export const ChatWindow: React.FC<Props> = ({
     }, 1500);
   };
 
-  const handleFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+  const handleFile = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     e.target.value = '';
     if (!file) return;
-    const isVideo = file.type.startsWith('video/');
-    const kind = secretMode && !isVideo ? 'secret_image' : isVideo ? 'video' : 'image';
-    const fd = new FormData();
-    fd.append('file', file);
-    fd.append('kind', kind);
-    if (text.trim()) fd.append('text', text.trim());
-    if (replyTo) fd.append('reply_to_id', String(replyTo.id));
-    try {
-      await api(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
-      setText('');
-      setReplyTo(null);
-      setSecretMode(false);
-    } catch (err: any) {
-      onToast(err.message);
-    }
+    stageAttachment(file);
   };
 
   const pickRecorderMime = (mode: 'voice' | 'video_note'): string => {
@@ -833,6 +990,7 @@ export const ChatWindow: React.FC<Props> = ({
   };
 
   const togglePinChat = async () => {
+    setMenuOpen(false);
     try {
       await api(`/api/chats/${chat.id}`, { method: 'PATCH', json: { pinned: !chat.pinned } });
       onRefreshChats();
@@ -841,8 +999,40 @@ export const ChatWindow: React.FC<Props> = ({
     }
   };
 
+  const toggleMuteChat = async () => {
+    setMenuOpen(false);
+    try {
+      await api(`/api/chats/${chat.id}`, { method: 'PATCH', json: { muted: !chat.muted } });
+      onToast(!chat.muted ? 'Уведомления чата отключены' : 'Уведомления чата включены');
+      onRefreshChats();
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  const clearHistory = async () => {
+    setMenuOpen(false);
+    try {
+      await api(`/api/chats/${chat.id}/messages`, { method: 'DELETE' });
+      onToast('История чата очищена');
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
+  const blockPeer = async () => {
+    if (!chat.other_user) return;
+    setMenuOpen(false);
+    try {
+      await api(`/api/blocks/${chat.other_user.id}`, { method: 'POST' });
+      onToast(`${chat.other_user.display_name} добавлен(а) в чёрный список`);
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
   const changeTheme = async (theme: Chat['theme']) => {
-    setThemeOpen(false);
+    setMenuOpen(false);
     try {
       await api(`/api/chats/${chat.id}`, { method: 'PATCH', json: { theme } });
       onRefreshChats();
@@ -852,16 +1042,30 @@ export const ChatWindow: React.FC<Props> = ({
   };
 
   const isCustomAvatar =
-    chat.type === 'dm' || (chat.avatar_url && !chat.avatar_url.includes('quki-logo'));
+    !chat.is_saved && (chat.type === 'dm' || (chat.avatar_url && !chat.avatar_url.includes('quki-logo')));
 
   return (
     <section
-      className={`flex-1 h-full flex flex-col min-w-0 tg-wallpaper chat-theme-${
+      onDragOver={(e) => {
+        if (canSend) {
+          e.preventDefault();
+          setDragOver(true);
+        }
+      }}
+      onDragLeave={() => setDragOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setDragOver(false);
+        if (!canSend) return;
+        const f = e.dataTransfer.files?.[0];
+        if (f) stageAttachment(f);
+      }}
+      className={`flex-1 h-full flex flex-col min-w-0 ${wpClass} chat-theme-${
         chat.theme || 'obsidian'
       } relative`}
       onClick={() => activeActionMsgId !== null && setActiveActionMsgId(null)}
     >
-      {/* Liquid Glass Top Header */}
+      {/* Clean Liquid Glass Top Header */}
       <header className="pt-[env(safe-area-inset-top)] px-3 sm:px-4 glass-bar border-b shrink-0 z-10">
         <div className="h-[56px] flex items-center justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
@@ -877,12 +1081,19 @@ export const ChatWindow: React.FC<Props> = ({
           <button
             type="button"
             onClick={() => {
+              if (chat.is_saved) return;
               if (chat.type === 'dm' && chat.other_user) onOpenProfile(chat.other_user.username);
               else onOpenGroupInfo(chat);
             }}
-            className="flex items-center gap-3 min-w-0 text-left cursor-pointer hover:opacity-90"
+            className={`flex items-center gap-3 min-w-0 text-left ${
+              chat.is_saved ? 'cursor-default' : 'cursor-pointer hover:opacity-90'
+            }`}
           >
-            {isCustomAvatar ? (
+            {chat.is_saved ? (
+              <div className="w-10 h-10 rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shrink-0">
+                <Bookmark className="w-4 h-4 fill-white" />
+              </div>
+            ) : isCustomAvatar ? (
               <img
                 src={chat.avatar_url || '/assets/quki-logo.png'}
                 alt=""
@@ -910,101 +1121,146 @@ export const ChatWindow: React.FC<Props> = ({
           </button>
         </div>
 
-        <div ref={themeWrapRef} className="flex items-center gap-0.5 sm:gap-1 relative shrink-0">
-          {/* WebRTC Call buttons (DM only) */}
-          {chat.type === 'dm' && chat.other_user && (
+        <div ref={themeWrapRef} className="flex items-center gap-1 relative shrink-0">
+          {chat.type === 'dm' && !chat.is_saved && chat.other_user && (
             <>
               <button
                 type="button"
                 onClick={() => onStartCall(chat.other_user!, false)}
                 aria-label="Аудиозвонок"
                 title="Аудиозвонок"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
               >
-                <Phone className="w-[17px] h-[17px]" />
+                <Phone className="w-[18px] h-[18px]" />
               </button>
               <button
                 type="button"
                 onClick={() => onStartCall(chat.other_user!, true)}
                 aria-label="Видеозвонок"
                 title="Видеозвонок"
-                className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
+                className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
               >
-                <Video className="w-[18px] h-[18px]" />
+                <Video className="w-[19px] h-[19px]" />
               </button>
             </>
           )}
 
-          {/* Watch Together Qukis (DM & Group) */}
-          {!isChannel && (
-            <button
-              type="button"
-              onClick={() => onStartWatchTogether(chat)}
-              aria-label="Смотреть Qukis вместе"
-              title="Смотреть Qukis вместе"
-              className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-accent hover:bg-tg-hover transition-colors"
-            >
-              <Tv className="w-[18px] h-[18px]" />
-            </button>
-          )}
-
-          {/* In-chat search */}
           <button
             type="button"
-            onClick={() => {
-              setSearchOpen((v) => !v);
-              setSearchQuery('');
-              setSearchResults(null);
-            }}
-            aria-label="Поиск по чату"
-            title="Поиск по чату"
-            className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center hover:bg-tg-hover transition-colors ${
-              searchOpen ? 'text-tg-accent' : 'text-tg-muted hover:text-tg-text'
-            }`}
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Действия чата"
+            title="Меню чата"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
           >
-            <Search className="w-[17px] h-[17px]" />
+            <MoreVertical className="w-[18px] h-[18px]" />
           </button>
 
-          <button
-            type="button"
-            onClick={togglePinChat}
-            aria-label={chat.pinned ? 'Открепить чат' : 'Закрепить чат'}
-            title={chat.pinned ? 'Открепить чат' : 'Закрепить чат'}
-            className={`hidden sm:flex w-9 h-9 rounded-full items-center justify-center hover:bg-tg-hover transition-colors ${
-              chat.pinned ? 'text-tg-accent' : 'text-tg-muted hover:text-tg-text'
-            }`}
-          >
-            <Pin className="w-[17px] h-[17px] rotate-45" />
-          </button>
+          {menuOpen && (
+            <div className="absolute right-0 top-12 w-60 glass-popover rounded-2xl py-1.5 z-40 text-[13px] overflow-hidden">
+              <button
+                type="button"
+                onClick={() => {
+                  setMenuOpen(false);
+                  setSearchOpen((v) => !v);
+                  setSearchQuery('');
+                  setSearchResults(null);
+                }}
+                className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-tg-text"
+              >
+                <Search className="w-4 h-4 text-tg-muted" /> Поиск по чату
+              </button>
 
-          <button
-            type="button"
-            onClick={() => setThemeOpen((v) => !v)}
-            aria-label="Цвет сообщений"
-            title="Цвет сообщений"
-            className="flex w-8 h-8 sm:w-9 sm:h-9 rounded-full items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
-          >
-            <Palette className="w-[17px] h-[17px]" />
-          </button>
+              {!isChannel && !chat.is_saved && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    onStartWatchTogether(chat);
+                  }}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-tg-text"
+                >
+                  <Tv className="w-4 h-4 text-tg-accent" /> Смотреть Qukis вместе
+                </button>
+              )}
 
-          {themeOpen && (
-              <div className="absolute right-0 top-12 glass-popover rounded-2xl p-2 flex items-center gap-2 z-30">
-                {CHAT_THEMES.map((t) => (
-                  <button
-                    key={t.id}
-                    type="button"
-                    title={t.label}
-                    aria-label={t.label}
-                    onClick={() => changeTheme(t.id)}
-                    style={{ backgroundColor: dark ? t.darkColor : t.lightColor }}
-                    className={`w-7 h-7 rounded-full border border-tg-border transition-transform hover:scale-110 ${
-                      chat.theme === t.id
-                        ? 'ring-2 ring-tg-accent ring-offset-2 ring-offset-tg-sidebar'
-                        : ''
-                    }`}
-                  />
-                ))}
+              <button
+                type="button"
+                onClick={togglePinChat}
+                className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-tg-text"
+              >
+                <Pin className="w-4 h-4 text-tg-muted rotate-45" />
+                {chat.pinned ? 'Открепить чат' : 'Закрепить чат'}
+              </button>
+
+              {!chat.is_saved && (
+                <button
+                  type="button"
+                  onClick={toggleMuteChat}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-tg-text"
+                >
+                  {chat.muted ? <Volume2 className="w-4 h-4 text-tg-muted" /> : <VolumeX className="w-4 h-4 text-tg-muted" />}
+                  {chat.muted ? 'Включить уведомления' : 'Отключить уведомления'}
+                </button>
+              )}
+
+              {!chat.is_saved && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    if (chat.type === 'dm' && chat.other_user) onOpenProfile(chat.other_user.username);
+                    else onOpenGroupInfo(chat);
+                  }}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-tg-text"
+                >
+                  <Info className="w-4 h-4 text-tg-muted" />
+                  {chat.type === 'dm' ? 'Открыть профиль' : 'Информация о чате'}
+                </button>
+              )}
+
+              <div className="my-1 border-t border-black/5 dark:border-white/10" />
+              <div className="px-3.5 py-2 flex items-center justify-between">
+                <span className="text-[12px] text-tg-muted">Цвет пузырей</span>
+                <div className="flex items-center gap-1.5">
+                  {CHAT_THEMES.map((t) => (
+                    <button
+                      key={t.id}
+                      type="button"
+                      title={t.label}
+                      aria-label={t.label}
+                      onClick={() => changeTheme(t.id)}
+                      style={{ backgroundColor: dark ? t.darkColor : t.lightColor }}
+                      className={`w-5 h-5 rounded-full border border-tg-border transition-transform hover:scale-110 ${
+                        chat.theme === t.id ? 'ring-2 ring-tg-accent' : ''
+                      }`}
+                    />
+                  ))}
+                </div>
               </div>
+
+              {(chat.type === 'dm' || ['owner', 'admin'].includes(chat.role)) && (
+                <>
+                  <div className="my-1 border-t border-black/5 dark:border-white/10" />
+                  <button
+                    type="button"
+                    onClick={clearHistory}
+                    className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-rose-500"
+                  >
+                    <Eraser className="w-4 h-4" /> Очистить историю
+                  </button>
+                </>
+              )}
+
+              {chat.type === 'dm' && !chat.is_saved && chat.other_user && (
+                <button
+                  type="button"
+                  onClick={blockPeer}
+                  className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-rose-500"
+                >
+                  <Ban className="w-4 h-4" /> Заблокировать
+                </button>
+              )}
+            </div>
           )}
         </div>
         </div>
@@ -1281,6 +1537,21 @@ export const ChatWindow: React.FC<Props> = ({
                               </button>
                             )}
 
+                            {m.text && (
+                              <button
+                                type="button"
+                                title="Копировать"
+                                aria-label="Копировать"
+                                onClick={() => {
+                                  navigator.clipboard?.writeText(m.text).then(() => onToast('Скопировано')).catch(() => {});
+                                  setActiveActionMsgId(null);
+                                }}
+                                className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+                              >
+                                <Copy className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+
                             {(isOwn || ['owner', 'admin'].includes(chat.role)) && (
                               <button
                                 type="button"
@@ -1294,16 +1565,29 @@ export const ChatWindow: React.FC<Props> = ({
                             )}
 
                             <span className="w-px h-4 bg-tg-border mx-0.5" />
-                            {QUICK_REACTIONS.map((em) => (
+                            {(moreReactId === m.id ? EXTRA_REACTIONS : QUICK_REACTIONS).map((em) => (
                               <button
                                 key={em}
                                 type="button"
-                                onClick={() => react(m.id, em)}
+                                onClick={() => {
+                                  setMoreReactId(null);
+                                  react(m.id, em);
+                                }}
                                 className="w-7 h-7 rounded-full flex items-center justify-center text-[14px] hover:bg-tg-hover hover:scale-110 transition-transform"
                               >
                                 {em}
                               </button>
                             ))}
+                            {moreReactId !== m.id && (
+                              <button
+                                type="button"
+                                aria-label="Все реакции"
+                                onClick={() => setMoreReactId(m.id)}
+                                className="w-6 h-6 rounded-full flex items-center justify-center text-[12px] font-bold text-tg-muted hover:bg-tg-hover"
+                              >
+                                +
+                              </button>
+                            )}
                           </div>
                         )}
 
@@ -1545,26 +1829,64 @@ export const ChatWindow: React.FC<Props> = ({
                           <VoiceBubble url={m.media_url} duration={m.duration_sec} isOut={isOut} />
                         )}
 
-                        {/* Text + Timestamp + Edited label */}
-                        {!isPureVisual && (
-                          <div className="relative text-[14.5px] leading-[1.38] whitespace-pre-wrap break-words">
-                            {m.text && (
-                              <>
-                                <span>{m.text}</span>
-                                <span
-                                  aria-hidden="true"
-                                  className={`inline-block align-bottom h-3 ${
-                                    m.edited_at
-                                      ? 'w-[104px]'
-                                      : isChannel
-                                      ? 'w-[76px]'
-                                      : isOut
-                                      ? 'w-[58px]'
-                                      : 'w-[42px]'
-                                  }`}
-                                />
-                              </>
+                        {/* Call Log Card */}
+                        {m.kind === 'call' ? (
+                          <div className="flex items-center gap-2.5 py-0.5 min-w-[180px]">
+                            <div
+                              className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
+                                m.text.includes('Пропущ') || m.text.includes('Отклон')
+                                  ? 'bg-rose-500/15 text-rose-500'
+                                  : 'bg-emerald-500/15 text-emerald-500'
+                              }`}
+                            >
+                              {m.text.includes('Видео') ? <Video className="w-4 h-4" /> : <Phone className="w-4 h-4" />}
+                            </div>
+                            <div className="min-w-0 flex-1 pr-2">
+                              <div className="text-[13.5px] font-medium">{m.text || 'Звонок'}</div>
+                              <div className="text-[11px] opacity-70">{formatTime(m.created_at)}</div>
+                            </div>
+                            {chat.other_user && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  onStartCall(chat.other_user!, m.text.includes('Видео'));
+                                }}
+                                aria-label="Перезвонить"
+                                className="w-7 h-7 rounded-full bg-tg-accent/15 text-tg-accent flex items-center justify-center shrink-0"
+                              >
+                                <Phone className="w-3.5 h-3.5" />
+                              </button>
                             )}
+                          </div>
+                        ) : !isPureVisual && (
+                          <div className="relative chat-msg-text leading-[1.38] whitespace-pre-wrap break-words">
+                            {m.text &&
+                              (isBigEmojiText(m.text) && !m.reply_to && !m.forwarded_from ? (
+                                <div className="text-[38px] leading-tight py-0.5 pr-10 select-text">
+                                  {m.text}
+                                </div>
+                              ) : (
+                                <>
+                                  <RichText
+                                    text={m.text}
+                                    onMentionClick={onOpenProfile}
+                                    onHashtagClick={onHashtagClick}
+                                  />
+                                  <span
+                                    aria-hidden="true"
+                                    className={`inline-block align-bottom h-3 ${
+                                      m.edited_at
+                                        ? 'w-[104px]'
+                                        : isChannel
+                                        ? 'w-[76px]'
+                                        : isOut
+                                        ? 'w-[58px]'
+                                        : 'w-[42px]'
+                                    }`}
+                                  />
+                                </>
+                              ))}
                             <span
                               className={`${
                                 m.text ? 'absolute bottom-0 right-0' : 'flex justify-end mt-1'
@@ -1627,8 +1949,25 @@ export const ChatWindow: React.FC<Props> = ({
               );
             })
           )}
+
+          {/* Animated 3-dot Live Typing Bubble */}
+          {typingNames.length > 0 && searchResults === null && (
+            <div className="self-start mt-2 px-3.5 py-2.5 rounded-2xl rounded-bl-[4px] glass-bubble-in inline-flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-tg-muted animate-bounce" style={{ animationDelay: '0ms' }} />
+              <span className="w-1.5 h-1.5 rounded-full bg-tg-muted animate-bounce" style={{ animationDelay: '150ms' }} />
+              <span className="w-1.5 h-1.5 rounded-full bg-tg-muted animate-bounce" style={{ animationDelay: '300ms' }} />
+            </div>
+          )}
         </div>
       </div>
+
+      {dragOver && (
+        <div className="absolute inset-0 z-40 bg-tg-accent/15 backdrop-blur-sm border-2 border-dashed border-tg-accent flex items-center justify-center pointer-events-none">
+          <div className="px-5 py-3 rounded-2xl glass-modal text-[14px] font-semibold text-tg-text">
+            Отпустите файл, чтобы прикрепить к сообщению
+          </div>
+        </div>
+      )}
 
       {/* Live Circular Camera Preview Overlay while recording Video Circle */}
       {recordingMode === 'video_note' && (
@@ -1681,6 +2020,45 @@ export const ChatWindow: React.FC<Props> = ({
       {canSend ? (
         <div className="px-2.5 sm:px-6 pb-[max(10px,env(safe-area-inset-bottom))] pt-1 shrink-0">
           <div className="max-w-[740px] mx-auto">
+            {pendingMedia && (
+              <div className="mb-1.5 px-3 py-2 rounded-2xl glass-popover flex items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {pendingMedia.isVideo ? (
+                    <video
+                      src={pendingMedia.url}
+                      muted
+                      playsInline
+                      className="w-12 h-12 rounded-xl object-cover bg-black shrink-0"
+                    />
+                  ) : (
+                    <img
+                      src={pendingMedia.url}
+                      alt=""
+                      className="w-12 h-12 rounded-xl object-cover shrink-0"
+                    />
+                  )}
+                  <div className="min-w-0">
+                    <div className="text-[12.5px] font-medium text-tg-text truncate">
+                      {pendingMedia.file.name || 'Изображение'}
+                    </div>
+                    <div className="text-[11px] text-tg-muted">
+                      {secretMode && !pendingMedia.isVideo
+                        ? 'Секретное фото (1 просмотр)'
+                        : `${(pendingMedia.file.size / 1024 / 1024).toFixed(1)} МБ`}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  aria-label="Убрать вложение"
+                  onClick={clearPendingMedia}
+                  className="text-tg-muted hover:text-tg-text p-1 shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            )}
+
             {(replyTo || editingMsg) && (
               <div className="mb-1.5 px-3 py-2 rounded-2xl glass-popover flex items-center justify-between gap-2">
                 <div className="border-l-2 border-tg-accent pl-2.5 min-w-0">
@@ -1734,6 +2112,35 @@ export const ChatWindow: React.FC<Props> = ({
                 </div>
               ) : (
                 <>
+                  <div ref={emojiWrapRef} className="relative shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setEmojiOpen((v) => !v)}
+                      aria-label="Эмодзи"
+                      title="Эмодзи"
+                      className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors ${
+                        emojiOpen ? 'text-tg-accent bg-tg-accent/10' : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
+                      }`}
+                    >
+                      <Smile className="w-[19px] h-[19px]" />
+                    </button>
+
+                    {emojiOpen && (
+                      <div className="absolute bottom-12 left-0 w-[264px] glass-popover rounded-2xl p-2 grid grid-cols-8 gap-1 z-40">
+                        {COMPOSER_EMOJIS.map((em) => (
+                          <button
+                            key={em}
+                            type="button"
+                            onClick={() => handleTyping(`${text}${em}`)}
+                            className="w-7 h-7 rounded-lg hover:bg-tg-hover flex items-center justify-center text-[18px] transition-transform hover:scale-110"
+                          >
+                            {em}
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+
                   <button
                     type="button"
                     onClick={() => fileRef.current?.click()}
@@ -1750,7 +2157,7 @@ export const ChatWindow: React.FC<Props> = ({
                       onClick={() => {
                         const next = !secretMode;
                         setSecretMode(next);
-                        if (next) onToast('Режим 1×: прикрепите фото — оно сгорит после просмотра');
+                        if (next) onToast('Режим 1×: фото сгорит после просмотра');
                       }}
                       aria-label="Секретное фото (1 просмотр)"
                       title="Секретное фото (1 просмотр)"
@@ -1770,9 +2177,23 @@ export const ChatWindow: React.FC<Props> = ({
                     rows={1}
                     aria-label="Текст сообщения"
                     value={text}
+                    onPaste={(e) => {
+                      const items = e.clipboardData?.items;
+                      if (!items) return;
+                      for (let i = 0; i < items.length; i++) {
+                        if (items[i].type.startsWith('image/')) {
+                          const f = items[i].getAsFile();
+                          if (f) {
+                            e.preventDefault();
+                            stageAttachment(f);
+                            break;
+                          }
+                        }
+                      }
+                    }}
                     onChange={(e) => handleTyping(e.target.value)}
                     onKeyDown={(e) => {
-                      if (e.key === 'Enter' && !e.shiftKey) {
+                      if (e.key === 'Enter' && !e.shiftKey && prefs.enterToSend) {
                         e.preventDefault();
                         submitText();
                       }
@@ -1780,6 +2201,8 @@ export const ChatWindow: React.FC<Props> = ({
                     placeholder={
                       editingMsg
                         ? 'Изменить сообщение...'
+                        : pendingMedia
+                        ? 'Добавить подпись...'
                         : isChannel
                         ? 'Опубликовать в канал...'
                         : secretMode
@@ -1791,7 +2214,7 @@ export const ChatWindow: React.FC<Props> = ({
                 </>
               )}
 
-              {text.trim() && recordingMode === 'none' ? (
+              {(text.trim() || pendingMedia) && recordingMode === 'none' ? (
                 <button
                   type="button"
                   onClick={submitText}

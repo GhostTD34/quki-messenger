@@ -1,56 +1,58 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   ArrowLeft,
   BadgeCheck,
+  Ban,
   Bookmark,
   Grid,
   Heart,
   Layers,
-  LogOut,
   Megaphone,
   MessageCircle,
-  Moon,
-  MoreHorizontal,
   Play,
+  Plus,
   Send,
+  Settings,
   Star,
-  Sun,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatRelative, ruPlural } from '../lib/format';
+import { RichText } from '../lib/richText';
 import type { LinkedChannel, Post, StoryGroup, User } from '../types';
 
 interface Props {
   username: string;
+  initialTab?: 'posts' | 'channel' | 'saved';
   globalPosts: Post[];
   storyGroups: StoryGroup[];
-  dark: boolean;
-  onToggleTheme: () => void;
   onBack: () => void;
+  onOpenSettings: () => void;
   onOpenStory: (groupIdx: number) => void;
+  onOpenFollowers: (username: string) => void;
+  onOpenFollowing: (username: string) => void;
   onStartDm: (userId: number) => void;
   onOpenChannel: (channelId: number) => void;
-  onOpenCloseFriends: () => void;
   onOpenPostModal: (post: Post) => void;
   onEditProfile: (profile: User, onUpdated: () => void) => void;
-  onLogout: () => void;
+  onOpenCreate: () => void;
   onToast: (msg: string) => void;
 }
 
 export const ProfileView: React.FC<Props> = ({
   username,
+  initialTab = 'posts',
   globalPosts,
   storyGroups,
-  dark,
-  onToggleTheme,
   onBack,
+  onOpenSettings,
   onOpenStory,
+  onOpenFollowers,
+  onOpenFollowing,
   onStartDm,
   onOpenChannel,
-  onOpenCloseFriends,
   onOpenPostModal,
   onEditProfile,
-  onLogout,
+  onOpenCreate,
   onToast,
 }) => {
   const [data, setData] = useState<{
@@ -59,11 +61,9 @@ export const ProfileView: React.FC<Props> = ({
     saved: Post[];
     linked_channel: LinkedChannel | null;
   } | null>(null);
-  const [tab, setTab] = useState<'posts' | 'channel' | 'saved'>('posts');
+  const [tab, setTab] = useState<'posts' | 'channel' | 'saved'>(initialTab);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuWrapRef = useRef<HTMLDivElement>(null);
 
   const load = async (isCancelled?: () => boolean) => {
     setLoading(true);
@@ -92,32 +92,12 @@ export const ProfileView: React.FC<Props> = ({
 
   useEffect(() => {
     let cancelled = false;
-    setTab('posts');
-    setMenuOpen(false);
+    setTab(initialTab);
     load(() => cancelled);
     return () => {
       cancelled = true;
     };
-  }, [username]);
-
-  // Close settings menu via document pointerdown + Escape (works outside backdrop-filter header!)
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onPointerDown = (e: PointerEvent) => {
-      if (menuWrapRef.current && !menuWrapRef.current.contains(e.target as Node)) {
-        setMenuOpen(false);
-      }
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    document.addEventListener('pointerdown', onPointerDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      document.removeEventListener('pointerdown', onPointerDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [menuOpen]);
+  }, [username, initialTab]);
 
   const syncedPosts = useMemo(() => {
     if (!data) return [];
@@ -238,7 +218,7 @@ export const ProfileView: React.FC<Props> = ({
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
       {/* Liquid Glass Top Bar */}
       <header className="sticky top-0 z-10 min-h-[52px] pt-[env(safe-area-inset-top)] px-4 glass-bar border-b flex items-center">
-        <div ref={menuWrapRef} className="max-w-[780px] w-full mx-auto h-[52px] flex items-center justify-between relative">
+        <div className="max-w-[780px] w-full mx-auto h-[52px] flex items-center justify-between relative">
           <div className="flex items-center gap-2 min-w-0">
             {!profile.is_me && (
               <button
@@ -251,84 +231,58 @@ export const ProfileView: React.FC<Props> = ({
               </button>
             )}
             <div className="flex items-center gap-1.5 font-semibold text-[16px] text-tg-text truncate">
-              <span className="truncate">{profile.username}</span>
+              <span className="truncate">@{profile.username}</span>
               {profile.is_verified && <BadgeCheck className="w-4 h-4 text-tg-accent shrink-0" />}
             </div>
           </div>
 
           <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={onToggleTheme}
-              aria-label={dark ? 'Светлая тема' : 'Тёмная тема'}
-              title={dark ? 'Светлая тема' : 'Тёмная тема'}
-              className="w-8 h-8 rounded-full flex items-center justify-center text-tg-text/80 hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10"
-            >
-              {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
-            </button>
-
-            {profile.is_me && (
+            {profile.is_me ? (
               <button
                 type="button"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-label="Настройки профиля"
-                aria-expanded={menuOpen}
-                className="w-8 h-8 rounded-full flex items-center justify-center text-tg-text/80 hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10"
+                onClick={onOpenSettings}
+                aria-label="Настройки"
+                title="Настройки"
+                className="w-9 h-9 rounded-full glass-btn flex items-center justify-center text-tg-text hover:brightness-105"
               >
-                <MoreHorizontal className="w-5 h-5" />
+                <Settings className="w-4 h-4" />
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    const nextBlocked = !profile.is_blocked;
+                    await api(`/api/blocks/${profile.id}`, {
+                      method: nextBlocked ? 'POST' : 'DELETE',
+                    });
+                    setData((prev) =>
+                      prev ? { ...prev, profile: { ...prev.profile, is_blocked: nextBlocked } } : prev
+                    );
+                    onToast(nextBlocked ? 'Пользователь заблокирован' : 'Пользователь разблокирован');
+                  } catch (err: any) {
+                    onToast(err.message);
+                  }
+                }}
+                aria-label={profile.is_blocked ? 'Разблокировать' : 'Заблокировать'}
+                title={profile.is_blocked ? 'Разблокировать' : 'Заблокировать'}
+                className={`h-8 px-2.5 rounded-xl flex items-center gap-1 text-[12px] font-medium ${
+                  profile.is_blocked
+                    ? 'bg-rose-500/15 text-rose-500'
+                    : 'glass-btn text-tg-muted hover:text-rose-500'
+                }`}
+              >
+                <Ban className="w-3.5 h-3.5" />
+                <span className="hidden sm:inline">
+                  {profile.is_blocked ? 'Разблокировать' : 'Чёрный список'}
+                </span>
               </button>
             )}
           </div>
-
-          {menuOpen && profile.is_me && (
-            <div className="absolute right-0 top-12 z-30 w-52 glass-popover rounded-2xl py-1 text-[13px] overflow-hidden">
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onEditProfile(profile, () => load());
-                }}
-                className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
-              >
-                Редактировать профиль
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onOpenCloseFriends();
-                }}
-                className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text flex items-center gap-2"
-              >
-                <Star className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500" /> Близкие друзья
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onToggleTheme();
-                }}
-                className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
-              >
-                {dark ? 'Светлая тема' : 'Тёмная тема'}
-              </button>
-              <div className="my-1 border-t border-black/5 dark:border-white/10" />
-              <button
-                type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onLogout();
-                }}
-                className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-rose-600 dark:text-rose-400 flex items-center gap-2"
-              >
-                <LogOut className="w-3.5 h-3.5" /> Выйти из аккаунта
-              </button>
-            </div>
-          )}
         </div>
       </header>
 
-      <div className="max-w-[780px] mx-auto sm:px-5 pt-4 sm:pt-6 pb-[calc(104px+env(safe-area-inset-bottom))]">
+      <div className="max-w-[780px] mx-auto sm:px-5 pt-4 sm:pt-6 pb-8">
         {/* Liquid Glass Profile Header Card */}
         <div className="glass-card rounded-2xl p-4 sm:p-6 mx-3 sm:mx-0 mb-4">
           <div className="flex items-center gap-5 sm:gap-11">
@@ -361,44 +315,35 @@ export const ProfileView: React.FC<Props> = ({
                   {ruPlural(postsCount, ['пост', 'поста', 'постов'])}
                 </div>
               </div>
-              <div>
+              <button type="button" onClick={() => onOpenFollowers(profile.username)} className="hover:opacity-80">
                 <div className="text-[16px] font-semibold text-tg-text">{followersCount}</div>
                 <div className="text-[12px] text-tg-muted">
                   {ruPlural(followersCount, ['подписчик', 'подписчика', 'подписчиков'])}
                 </div>
-              </div>
-              <div>
+              </button>
+              <button type="button" onClick={() => onOpenFollowing(profile.username)} className="hover:opacity-80">
                 <div className="text-[16px] font-semibold text-tg-text">{followingCount}</div>
                 <div className="text-[12px] text-tg-muted">
                   {ruPlural(followingCount, ['подписка', 'подписки', 'подписок'])}
                 </div>
-              </div>
+              </button>
             </div>
 
             <div className="hidden sm:block flex-1 min-w-0 space-y-3.5">
               <div className="flex flex-wrap items-center gap-2.5">
-                <h1 className="text-[20px] font-normal text-tg-text flex items-center gap-1.5">
-                  <span>{profile.username}</span>
+                <h1 className="text-[20px] font-semibold text-tg-text flex items-center gap-1.5">
+                  <span>{profile.display_name}</span>
                   {profile.is_verified && <BadgeCheck className="w-[18px] h-[18px] text-tg-accent" />}
                 </h1>
 
                 {profile.is_me ? (
-                  <>
-                    <button
-                      type="button"
-                      onClick={() => onEditProfile(profile, load)}
-                      className="h-8 px-3.5 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text"
-                    >
-                      Редактировать профиль
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onOpenCloseFriends}
-                      className="h-8 px-3 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text inline-flex items-center gap-1.5"
-                    >
-                      <Star className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500" /> Близкие
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={() => onEditProfile(profile, load)}
+                    className="h-8 px-3.5 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text"
+                  >
+                    Редактировать профиль
+                  </button>
                 ) : (
                   <div className="flex items-center gap-2">
                     <button
@@ -442,52 +387,54 @@ export const ProfileView: React.FC<Props> = ({
                     {ruPlural(postsCount, ['публикация', 'публикации', 'публикаций'])}
                   </span>
                 </div>
-                <div>
+                <button
+                  type="button"
+                  onClick={() => onOpenFollowers(profile.username)}
+                  className="hover:opacity-80"
+                >
                   <strong className="font-semibold text-tg-text">{followersCount}</strong>{' '}
                   <span className="text-tg-muted">
                     {ruPlural(followersCount, ['подписчик', 'подписчика', 'подписчиков'])}
                   </span>
-                </div>
-                <div>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onOpenFollowing(profile.username)}
+                  className="hover:opacity-80"
+                >
                   <strong className="font-semibold text-tg-text">{followingCount}</strong>{' '}
                   <span className="text-tg-muted">
                     {ruPlural(followingCount, ['подписка', 'подписки', 'подписок'])}
                   </span>
-                </div>
+                </button>
               </div>
 
-              <div className="text-[13.5px]">
-                <div className="font-semibold text-tg-text">{profile.display_name}</div>
-                {profile.bio && (
-                  <p className="text-tg-text/90 mt-0.5 whitespace-pre-wrap">{profile.bio}</p>
-                )}
-              </div>
+              {profile.bio && (
+                <p className="text-[13.5px] text-tg-text/90 whitespace-pre-wrap">
+                  <RichText text={profile.bio} />
+                </p>
+              )}
             </div>
           </div>
 
           <div className="sm:hidden mt-3 space-y-3">
             <div className="text-[13.5px]">
               <div className="font-semibold text-tg-text">{profile.display_name}</div>
-              {profile.bio && <p className="text-tg-text/90 mt-0.5 whitespace-pre-wrap">{profile.bio}</p>}
+              {profile.bio && (
+                <p className="text-tg-text/90 mt-0.5 whitespace-pre-wrap">
+                  <RichText text={profile.bio} />
+                </p>
+              )}
             </div>
 
             {profile.is_me ? (
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => onEditProfile(profile, load)}
-                  className="h-9 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text"
-                >
-                  Редактировать
-                </button>
-                <button
-                  type="button"
-                  onClick={onOpenCloseFriends}
-                  className="h-9 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
-                >
-                  <Star className="w-3.5 h-3.5 text-emerald-500 fill-emerald-500" /> Близкие
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => onEditProfile(profile, load)}
+                className="w-full h-9 rounded-xl glass-btn hover:brightness-105 text-[13px] font-medium text-tg-text"
+              >
+                Редактировать профиль
+              </button>
             ) : (
               <div className="flex gap-2">
                 <button
@@ -653,8 +600,22 @@ export const ProfileView: React.FC<Props> = ({
             </div>
           </div>
         ) : list.length === 0 ? (
-          <div className="py-16 text-center text-[13.5px] text-tg-muted">
-            {tab === 'saved' ? 'Нет сохранённых публикаций' : 'Пока нет публикаций'}
+          <div className="py-14 px-4 text-center space-y-2.5">
+            <div className="w-12 h-12 rounded-2xl glass-btn mx-auto flex items-center justify-center text-tg-muted">
+              {tab === 'saved' ? <Bookmark className="w-5 h-5" /> : <Grid className="w-5 h-5" />}
+            </div>
+            <div className="text-[14px] font-medium text-tg-text">
+              {tab === 'saved' ? 'Нет сохранённых публикаций' : 'Пока нет публикаций'}
+            </div>
+            {profile.is_me && tab === 'posts' && (
+              <button
+                type="button"
+                onClick={onOpenCreate}
+                className="h-9 px-4 rounded-xl glass-btn-accent text-[13px] font-medium inline-flex items-center gap-1.5"
+              >
+                <Plus className="w-4 h-4" /> Добавить публикацию
+              </button>
+            )}
           </div>
         ) : (
           <div className="grid grid-cols-3 gap-1.5 sm:gap-2 px-3 sm:px-0">

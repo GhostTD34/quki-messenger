@@ -1,20 +1,22 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
+  Bell,
   Bookmark,
   ChevronLeft,
   ChevronRight,
   Heart,
+  Image as ImageIcon,
   MessageCircle,
-  Moon,
   MoreHorizontal,
+  Plus,
   Search,
   Send,
-  Sun,
   Trash2,
 } from 'lucide-react';
 import { api } from '../lib/api';
 import { formatRelative, ruPlural } from '../lib/format';
+import { RichText } from '../lib/richText';
 import type { Note, Post, StoryGroup, User } from '../types';
 import { StoriesStrip } from './StoriesStrip';
 
@@ -27,6 +29,8 @@ interface PostCardProps {
   onFollowToggle: (userId: number, following: boolean) => void;
   onOpenProfile: (username: string) => void;
   onOpenComments: (post: Post) => void;
+  onOpenLikes?: (post: Post) => void;
+  onHashtagClick?: (tag: string) => void;
   onShareToChat: (post: Post) => void;
   onToast: (msg: string) => void;
 }
@@ -40,6 +44,8 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
   onFollowToggle,
   onOpenProfile,
   onOpenComments,
+  onOpenLikes,
+  onHashtagClick,
   onShareToChat,
   onToast,
 }) => {
@@ -216,6 +222,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                 Подписаться
               </button>
             )}
+          {(post.author.id !== me.id || post.author.id === me.id) && (
             <button
               type="button"
               onClick={() => setMenuOpen((v) => !v)}
@@ -224,6 +231,7 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
             >
               <MoreHorizontal className="w-5 h-5" />
             </button>
+          )}
 
           {menuOpen && (
               <div className="absolute right-0 top-10 z-40 w-48 glass-popover rounded-2xl py-1 overflow-hidden text-[13px]">
@@ -236,37 +244,14 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                     {post.author_following ? 'Отписаться' : 'Подписаться'}
                   </button>
                 )}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onShareToChat(post);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
-                >
-                  Отправить в чат
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMenuOpen(false);
-                    onOpenProfile(post.author.username);
-                  }}
-                  className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
-                >
-                  Открыть профиль
-                </button>
                 {post.author.id === me.id && (
-                  <>
-                    <div className="my-1 border-t border-tg-border" />
-                    <button
-                      type="button"
-                      onClick={handleDelete}
-                      className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-rose-600 dark:text-rose-400 flex items-center gap-2"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> Удалить публикацию
-                    </button>
-                  </>
+                  <button
+                    type="button"
+                    onClick={handleDelete}
+                    className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-rose-600 dark:text-rose-400 flex items-center gap-2"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" /> Удалить публикацию
+                  </button>
                 )}
               </div>
           )}
@@ -408,14 +393,18 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
 
       {/* Likes, Caption & Quick Comment */}
       <div className="space-y-1.5 text-[13.5px]">
-        <div className="font-semibold text-tg-text">
+        <button
+          type="button"
+          onClick={() => onOpenLikes?.(post)}
+          className="font-semibold text-tg-text hover:opacity-80 text-left"
+        >
           {post.likes_count}{' '}
           {ruPlural(post.likes_count, [
             'отметка «Нравится»',
             'отметки «Нравится»',
             'отметок «Нравится»',
           ])}
-        </div>
+        </button>
 
         {post.caption && (
           <div className="text-tg-text leading-[1.45]">
@@ -427,7 +416,12 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
               >
                 {post.author.username}
               </button>
-              <span className="text-tg-text/95">{post.caption}</span>
+              <RichText
+                text={post.caption}
+                onMentionClick={onOpenProfile}
+                onHashtagClick={onHashtagClick}
+                className="text-tg-text/95"
+              />
             </div>
             {!captionExpanded && isLongCaption && (
               <button
@@ -473,18 +467,22 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
 
 interface FeedProps {
   me: User;
+  users: User[];
   posts: Post[];
   feedMode: 'feed' | 'following';
   storyGroups: StoryGroup[];
   notes: Note[];
-  dark: boolean;
+  unreadNotifs: number;
   onFeedModeChange: (m: 'feed' | 'following') => void;
-  onToggleTheme: () => void;
+  onOpenNotifications: () => void;
+  onOpenCreate: () => void;
   onUpdatePost: (post: Post) => void;
   onDeletePost: (postId: number) => void;
   onFollowToggle: (userId: number, following: boolean) => void;
   onOpenProfile: (username: string) => void;
   onOpenComments: (post: Post) => void;
+  onOpenLikes: (post: Post) => void;
+  onHashtagClick: (tag: string) => void;
   onShareToChat: (post: Post) => void;
   onOpenExplore: () => void;
   onOpenStory: (groupIdx: number) => void;
@@ -496,18 +494,22 @@ interface FeedProps {
 
 export const FeedView: React.FC<FeedProps> = ({
   me,
+  users,
   posts,
   feedMode,
   storyGroups,
   notes,
-  dark,
+  unreadNotifs,
   onFeedModeChange,
-  onToggleTheme,
+  onOpenNotifications,
+  onOpenCreate,
   onUpdatePost,
   onDeletePost,
   onFollowToggle,
   onOpenProfile,
   onOpenComments,
+  onOpenLikes,
+  onHashtagClick,
   onShareToChat,
   onOpenExplore,
   onOpenStory,
@@ -516,11 +518,22 @@ export const FeedView: React.FC<FeedProps> = ({
   onInspectNote,
   onToast,
 }) => {
+  const suggested = users.filter((u) => u.id !== me.id).slice(0, 5);
+
+  const followUser = async (u: User) => {
+    try {
+      const res = await api<{ following: boolean }>(`/api/users/${u.id}/follow`, { method: 'POST' });
+      onFollowToggle(u.id, res.following);
+    } catch (err: any) {
+      onToast(err.message);
+    }
+  };
+
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
-      {/* Frosted Liquid Glass Top Bar with segmented For You / Following pill */}
+      {/* Frosted Liquid Glass Top Bar */}
       <header className="sticky top-0 z-10 pt-[env(safe-area-inset-top)] px-4 glass-bar border-b">
-        <div className="max-w-[470px] mx-auto h-[56px] flex items-center justify-between gap-2">
+        <div className="max-w-[790px] mx-auto h-[56px] flex items-center justify-between gap-2">
           <div className="inline-flex items-center p-1 rounded-full glass-input gap-1">
             <button
               type="button"
@@ -559,54 +572,156 @@ export const FeedView: React.FC<FeedProps> = ({
             </button>
             <button
               type="button"
-              onClick={onToggleTheme}
-              aria-label={dark ? 'Светлая тема' : 'Тёмная тема'}
-              title={dark ? 'Светлая тема' : 'Тёмная тема'}
-              className="w-8 h-8 rounded-full glass-btn hover:brightness-105 flex items-center justify-center text-tg-muted hover:text-tg-text transition"
+              onClick={onOpenNotifications}
+              aria-label="Уведомления"
+              title="Уведомления"
+              className="relative w-8 h-8 rounded-full glass-btn hover:brightness-105 flex items-center justify-center text-tg-text transition"
             >
-              {dark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
+              <Bell className="w-4 h-4" />
+              {unreadNotifs > 0 && (
+                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">
+                  {unreadNotifs > 99 ? '99+' : unreadNotifs}
+                </span>
+              )}
             </button>
           </div>
         </div>
       </header>
 
-      <div className="max-w-[470px] mx-auto sm:px-4 pb-[calc(96px+env(safe-area-inset-bottom))]">
-        <StoriesStrip
-          me={me}
-          storyGroups={storyGroups}
-          notes={notes}
-          variant="feed"
-          onOpenStory={onOpenStory}
-          onCreateStory={onCreateStory}
-          onEditNote={onEditNote}
-          onInspectNote={onInspectNote}
-          onOpenProfile={onOpenProfile}
-        />
+      <div className="max-w-[790px] mx-auto sm:px-4 pb-8 flex items-start justify-center gap-6">
+        <div className="w-full max-w-[470px]">
+          <StoriesStrip
+            me={me}
+            storyGroups={storyGroups}
+            notes={notes}
+            variant="feed"
+            onOpenStory={onOpenStory}
+            onCreateStory={onCreateStory}
+            onEditNote={onEditNote}
+            onInspectNote={onInspectNote}
+            onOpenProfile={onOpenProfile}
+          />
 
-        <div className="pt-3">
-          {posts.length === 0 ? (
-            <div className="py-24 text-center text-[13.5px] text-tg-muted">
-              {feedMode === 'following'
-                ? 'Подпишитесь на авторов, чтобы видеть их посты здесь'
-                : 'В ленте пока нет публикаций'}
-            </div>
-          ) : (
-            posts.map((post) => (
-              <MinimalPostItem
-                key={post.id}
-                me={me}
-                post={post}
-                onUpdatePost={onUpdatePost}
-                onDeletePost={onDeletePost}
-                onFollowToggle={onFollowToggle}
-                onOpenProfile={onOpenProfile}
-                onOpenComments={onOpenComments}
-                onShareToChat={onShareToChat}
-                onToast={onToast}
-              />
-            ))
-          )}
+          <div className="pt-3">
+            {posts.length === 0 ? (
+              <div className="py-16 px-4 text-center space-y-3">
+                <div className="w-12 h-12 rounded-2xl glass-btn mx-auto flex items-center justify-center text-tg-muted">
+                  <ImageIcon className="w-5 h-5" />
+                </div>
+                <div className="text-[14px] font-medium text-tg-text">
+                  {feedMode === 'following'
+                    ? 'В подписках пока тихо'
+                    : 'В ленте пока нет публикаций'}
+                </div>
+                <div className="text-[12.5px] text-tg-muted">
+                  {feedMode === 'following'
+                    ? 'Найдите интересных авторов через Поиск или создайте свой пост'
+                    : 'Опубликуйте первое фото или Qukis'}
+                </div>
+                <div className="flex justify-center gap-2 pt-1">
+                  {feedMode === 'following' && (
+                    <button
+                      type="button"
+                      onClick={onOpenExplore}
+                      className="h-9 px-4 rounded-xl glass-btn text-[13px] font-medium text-tg-text"
+                    >
+                      Найти авторов
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={onOpenCreate}
+                    className="h-9 px-4 rounded-xl glass-btn-accent text-[13px] font-medium inline-flex items-center gap-1.5"
+                  >
+                    <Plus className="w-4 h-4" /> Создать
+                  </button>
+                </div>
+              </div>
+            ) : (
+              posts.map((post) => (
+                <MinimalPostItem
+                  key={post.id}
+                  me={me}
+                  post={post}
+                  onUpdatePost={onUpdatePost}
+                  onDeletePost={onDeletePost}
+                  onFollowToggle={onFollowToggle}
+                  onOpenProfile={onOpenProfile}
+                  onOpenComments={onOpenComments}
+                  onOpenLikes={onOpenLikes}
+                  onHashtagClick={onHashtagClick}
+                  onShareToChat={onShareToChat}
+                  onToast={onToast}
+                />
+              ))
+            )}
+          </div>
         </div>
+
+        {/* Desktop Sidebar: Quick Create & Suggestions */}
+        <aside className="hidden lg:flex w-[280px] shrink-0 flex-col gap-4 sticky top-[72px] pt-3">
+          <div className="glass-card rounded-3xl p-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img src={me.avatar_url} alt="" className="w-10 h-10 rounded-full object-cover" />
+                <div className="min-w-0">
+                  <div className="text-[13.5px] font-semibold text-tg-text truncate">{me.display_name}</div>
+                  <div className="text-[12px] text-tg-muted truncate">@{me.username}</div>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={onOpenCreate}
+                className="h-8 px-3 rounded-xl glass-btn-accent text-[12px] font-medium shrink-0"
+              >
+                + Пост
+              </button>
+            </div>
+          </div>
+
+          {suggested.length > 0 && (
+            <div className="glass-card rounded-3xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-[12.5px] font-semibold text-tg-muted uppercase tracking-wide">
+                  Рекомендации
+                </span>
+                <button
+                  type="button"
+                  onClick={onOpenExplore}
+                  className="text-[12px] font-medium text-tg-accent hover:underline"
+                >
+                  Все
+                </button>
+              </div>
+              <div className="space-y-2.5">
+                {suggested.map((u) => (
+                  <div key={u.id} className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      onClick={() => onOpenProfile(u.username)}
+                      className="flex items-center gap-2.5 min-w-0 text-left flex-1"
+                    >
+                      <img src={u.avatar_url} alt="" className="w-8 h-8 rounded-full object-cover shrink-0" />
+                      <div className="min-w-0">
+                        <div className="text-[13px] font-medium text-tg-text truncate">{u.display_name}</div>
+                        <div className="text-[11px] text-tg-muted truncate">@{u.username}</div>
+                      </div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => followUser(u)}
+                      className={`text-[12px] font-semibold shrink-0 ${
+                        u.following ? 'text-tg-muted' : 'text-tg-accent hover:underline'
+                      }`}
+                    >
+                      {u.following ? 'Читаю' : 'Читать'}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </aside>
       </div>
     </section>
   );

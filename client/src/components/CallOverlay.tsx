@@ -11,6 +11,7 @@ import {
   Volume2,
 } from 'lucide-react';
 import { socket } from '../lib/api';
+import { getPrefs } from '../lib/prefs';
 import {
   playCallBusy,
   playCallConnected,
@@ -34,6 +35,7 @@ interface Props {
   session: CallSession;
   initialIce?: RTCIceCandidateInit[];
   onClose: () => void;
+  onCallLog?: (peerId: number, text: string, durationSec: number) => void;
   onToast: (msg: string) => void;
 }
 
@@ -294,6 +296,7 @@ export const CallOverlay: React.FC<Props> = ({
   session,
   initialIce = [],
   onClose,
+  onCallLog,
   onToast,
 }) => {
   const [status, setStatus] = useState<'ringing' | 'connecting' | 'connected'>(
@@ -974,6 +977,19 @@ export const CallOverlay: React.FC<Props> = ({
     if (notifyPeer) {
       socket.send({ type: 'call:end', target_user_id: session.peer.id });
     }
+    if (session.direction === 'outgoing' && onCallLog) {
+      const dur = status === 'connected' ? elapsed : 0;
+      const mins = Math.floor(dur / 60);
+      const secs = String(dur % 60).padStart(2, '0');
+      const kindLabel = session.video ? 'Видеозвонок' : 'Аудиозвонок';
+      const label =
+        dur > 0
+          ? `${kindLabel} · ${mins}:${secs}`
+          : sound === 'busy'
+          ? 'Отклонённый звонок'
+          : 'Пропущенный звонок';
+      onCallLog(session.peer.id, label, dur);
+    }
     if (sound === 'ended') playCallEnded();
     else if (sound === 'busy') playCallBusy();
     else stopCallLoops();
@@ -1022,8 +1038,10 @@ export const CallOverlay: React.FC<Props> = ({
     }, 3800);
   };
 
-  const getVideoConstraints = (facing: 'user' | 'environment'): MediaTrackConstraints =>
-    IS_MOBILE
+  const getVideoConstraints = (facing: 'user' | 'environment'): MediaTrackConstraints => {
+    const prefs = getPrefs();
+    const isEco = prefs.videoQuality === 'eco' || (prefs.videoQuality === 'auto' && IS_MOBILE);
+    const base: MediaTrackConstraints = isEco
       ? {
           facingMode: { ideal: facing },
           width: { ideal: 640, max: 640 },
@@ -1036,14 +1054,26 @@ export const CallOverlay: React.FC<Props> = ({
           height: { ideal: 720 },
           frameRate: { ideal: 30 },
         };
+    if (prefs.preferredCamId && facing === 'user') {
+      base.deviceId = { ideal: prefs.preferredCamId };
+    }
+    return base;
+  };
 
-  const getAudioConstraints = (): MediaTrackConstraints => ({
-    echoCancellation: true,
-    noiseSuppression: true,
-    autoGainControl: true,
-    sampleRate: { ideal: 48000 },
-    channelCount: { ideal: 1 },
-  });
+  const getAudioConstraints = (): MediaTrackConstraints => {
+    const prefs = getPrefs();
+    const c: MediaTrackConstraints = {
+      echoCancellation: true,
+      noiseSuppression: true,
+      autoGainControl: true,
+      sampleRate: { ideal: 48000 },
+      channelCount: { ideal: 1 },
+    };
+    if (prefs.preferredMicId) {
+      c.deviceId = { ideal: prefs.preferredMicId };
+    }
+    return c;
+  };
 
   const setupPeer = async (wantVideo: boolean): Promise<RTCPeerConnection> => {
     const pc = new RTCPeerConnection(ICE_CONFIG);

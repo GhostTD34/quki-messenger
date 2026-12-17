@@ -1,27 +1,21 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React from 'react';
 import {
   BadgeCheck,
+  Bookmark,
   Check,
   CheckCheck,
-  Clapperboard,
-  Image as ImageIcon,
-  LogOut,
   Megaphone,
-  Menu,
-  MessageCircle,
-  Moon,
+  MessageCirclePlus,
   Pin,
-  Plus,
   Search,
+  Settings,
   SquarePen,
-  Sun,
-  User as UserIcon,
   Users,
+  VolumeX,
   X,
 } from 'lucide-react';
 import type { Chat, ChatFolder, MainTab, Note, StoryGroup, User } from '../types';
 import { formatTime, messagePreview } from '../lib/format';
-import { QukiLogo } from './QukiLogo';
 import { StoriesStrip } from './StoriesStrip';
 
 interface Props {
@@ -33,23 +27,20 @@ interface Props {
   search: string;
   onlineUsers: Set<number>;
   typingByChat: Record<number, Record<number, string>>;
+  draftsByChat: Record<number, string>;
   storyGroups: StoryGroup[];
   notes: Note[];
-  dark: boolean;
-  totalUnread: number;
   onSelectChat: (id: number) => void;
-  onTabChange: (tab: MainTab) => void;
+  onOpenSettings: () => void;
+  onOpenSaved: () => void;
   onFolderChange: (f: ChatFolder) => void;
   onSearchChange: (q: string) => void;
-  onToggleTheme: () => void;
   onNewChat: () => void;
-  onCreatePost: () => void;
   onCreateStory: () => void;
   onEditNote: () => void;
   onInspectNote: (note: Note) => void;
   onOpenStory: (groupIdx: number) => void;
   onOpenProfile: (username: string) => void;
-  onLogout: () => void;
 }
 
 const FOLDERS: Array<{ id: ChatFolder; label: string }> = [
@@ -68,43 +59,21 @@ export const ChatSidebar: React.FC<Props> = ({
   search,
   onlineUsers,
   typingByChat,
+  draftsByChat,
   storyGroups,
   notes,
-  dark,
-  totalUnread,
   onSelectChat,
-  onTabChange,
+  onOpenSettings,
+  onOpenSaved,
   onFolderChange,
   onSearchChange,
-  onToggleTheme,
   onNewChat,
-  onCreatePost,
   onCreateStory,
   onEditNote,
   onInspectNote,
   onOpenStory,
   onOpenProfile,
-  onLogout,
 }) => {
-  const [menuOpen, setMenuOpen] = useState(false);
-  const menuWrapRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!menuOpen) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMenuOpen(false);
-    };
-    const onDown = (e: PointerEvent) => {
-      if (!menuWrapRef.current?.contains(e.target as Node)) setMenuOpen(false);
-    };
-    window.addEventListener('keydown', onKey);
-    document.addEventListener('pointerdown', onDown);
-    return () => {
-      window.removeEventListener('keydown', onKey);
-      document.removeEventListener('pointerdown', onDown);
-    };
-  }, [menuOpen]);
-
   const unreadByFolder = (f: ChatFolder) =>
     chats
       .filter((c) => f === 'all' || c.type === f)
@@ -123,124 +92,62 @@ export const ChatSidebar: React.FC<Props> = ({
   });
 
   return (
-    <aside className="w-full md:w-[356px] lg:w-[372px] shrink-0 h-full glass-sidebar flex flex-col relative select-none">
-      {/* Telegram Top Bar */}
-      <div ref={menuWrapRef} className="pt-[env(safe-area-inset-top)] relative shrink-0">
-      <div className="h-[54px] px-3 flex items-center gap-2">
-        <button
-          type="button"
-          onClick={() => setMenuOpen((v) => !v)}
-          aria-label="Меню"
-          className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
-        >
-          {menuOpen ? <X className="w-5 h-5" /> : <Menu className="w-5 h-5" />}
-        </button>
+    <aside className="w-full md:w-[340px] lg:w-[360px] shrink-0 h-full glass-sidebar flex flex-col relative select-none">
+      {/* Clean Telegram Top Bar: Settings gear + Search + Saved Messages + New Chat */}
+      <div className="pt-[env(safe-area-inset-top)] shrink-0">
+        <div className="h-[54px] px-3 flex items-center gap-1.5">
+          <button
+            type="button"
+            onClick={onOpenSettings}
+            aria-label="Настройки"
+            title="Настройки"
+            className="md:hidden w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
+          >
+            <Settings className="w-[19px] h-[19px]" />
+          </button>
 
-        <div className="flex-1 h-9 rounded-full glass-input flex items-center gap-2 px-3">
-          <Search className="w-4 h-4 text-tg-subtle shrink-0" />
-          <input
-            type="text"
-            aria-label="Поиск чатов"
-            value={search}
-            onChange={(e) => onSearchChange(e.target.value)}
-            placeholder="Поиск"
-            className="w-full bg-transparent text-[13.5px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
-          />
-          {search && (
-            <button
-              type="button"
-              aria-label="Очистить поиск"
-              onClick={() => onSearchChange('')}
-              className="text-tg-subtle hover:text-tg-text"
-            >
-              <X className="w-3.5 h-3.5" />
-            </button>
-          )}
-        </div>
-
-        <button
-          type="button"
-          onClick={onNewChat}
-          aria-label="Новый чат"
-          title="Новый чат / Группа / Канал"
-          className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
-        >
-          <SquarePen className="w-[18px] h-[18px]" />
-        </button>
-      </div>
-
-      {/* Liquid Glass Telegram Menu */}
-      {menuOpen && (
-          <div className="absolute top-[calc(54px+env(safe-area-inset-top))] left-3 w-[256px] glass-popover rounded-2xl z-40 py-1.5 overflow-hidden">
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onOpenProfile(me.username);
-              }}
-              className="w-full px-3.5 py-2.5 flex items-center gap-3 hover:bg-tg-hover text-left border-b border-tg-border"
-            >
-              <img src={me.avatar_url} alt="" className="w-9 h-9 rounded-full object-cover" />
-              <div className="min-w-0">
-                <div className="text-[13.5px] font-medium text-tg-text truncate">{me.display_name}</div>
-                <div className="text-[12px] text-tg-muted truncate">@{me.username}</div>
-              </div>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onCreatePost();
-              }}
-              className="w-full px-3.5 py-2 flex items-center gap-3 hover:bg-tg-hover text-[13.5px] text-tg-text"
-            >
-              <Plus className="w-4 h-4 text-tg-muted" />
-              Новая публикация
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onCreateStory();
-              }}
-              className="w-full px-3.5 py-2 flex items-center gap-3 hover:bg-tg-hover text-[13.5px] text-tg-text"
-            >
-              <ImageIcon className="w-4 h-4 text-tg-muted" />
-              Добавить сторис
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setMenuOpen(false);
-                onToggleTheme();
-              }}
-              className="w-full px-3.5 py-2 flex items-center gap-3 hover:bg-tg-hover text-[13.5px] text-tg-text"
-            >
-              {dark ? <Sun className="w-4 h-4 text-tg-muted" /> : <Moon className="w-4 h-4 text-tg-muted" />}
-              {dark ? 'Светлая тема' : 'Тёмная тема'}
-            </button>
-
-            <div className="my-1 border-t border-tg-border" />
-            <div className="px-3.5 py-1.5 flex items-center justify-between">
-              <span className="flex items-center gap-2 text-[12px] text-tg-subtle">
-                <QukiLogo size={18} className="rounded border border-tg-border" /> Quki
-              </span>
+          <div className="flex-1 h-9 rounded-full glass-input flex items-center gap-2 px-3">
+            <Search className="w-4 h-4 text-tg-subtle shrink-0" />
+            <input
+              type="text"
+              aria-label="Поиск чатов"
+              value={search}
+              onChange={(e) => onSearchChange(e.target.value)}
+              placeholder="Поиск чатов"
+              className="w-full bg-transparent text-[13.5px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
+            />
+            {search && (
               <button
                 type="button"
-                onClick={() => {
-                  setMenuOpen(false);
-                  onLogout();
-                }}
-                className="flex items-center gap-1.5 text-[12.5px] text-rose-600 dark:text-rose-400 hover:opacity-80"
+                aria-label="Очистить поиск"
+                onClick={() => onSearchChange('')}
+                className="text-tg-subtle hover:text-tg-text"
               >
-                <LogOut className="w-3.5 h-3.5" /> Выйти
+                <X className="w-3.5 h-3.5" />
               </button>
-            </div>
+            )}
           </div>
-      )}
+
+          <button
+            type="button"
+            onClick={onOpenSaved}
+            aria-label="Избранное"
+            title="Избранное (Сохранённые сообщения)"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-accent hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
+          >
+            <Bookmark className="w-[18px] h-[18px]" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onNewChat}
+            aria-label="Новый чат"
+            title="Новый чат / Группа / Канал"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
+          >
+            <SquarePen className="w-[18px] h-[18px]" />
+          </button>
+        </div>
       </div>
 
       {/* Compact Telegram-style Stories & Notes Strip */}
@@ -290,20 +197,33 @@ export const ChatSidebar: React.FC<Props> = ({
       {/* Dense Telegram Chat List */}
       <div className="flex-1 overflow-y-auto px-1.5 py-1.5">
         {filtered.length === 0 ? (
-          <div className="py-16 text-center text-[13px] text-tg-muted">Чаты не найдены</div>
+          <div className="py-16 px-4 text-center space-y-2.5">
+            <div className="w-11 h-11 rounded-2xl glass-btn mx-auto flex items-center justify-center text-tg-muted">
+              <MessageCirclePlus className="w-5 h-5" />
+            </div>
+            <div className="text-[13.5px] font-medium text-tg-text">Чаты не найдены</div>
+            <button
+              type="button"
+              onClick={onNewChat}
+              className="h-8 px-3.5 rounded-xl glass-btn-accent text-[12.5px] font-medium"
+            >
+              Начать диалог
+            </button>
+          </div>
         ) : (
           filtered.map((chat) => {
             const isSelected = activeTab === 'chats' && activeChatId === chat.id;
             const isOnline =
-              chat.type === 'dm' && chat.other_user && onlineUsers.has(chat.other_user.id);
+              chat.type === 'dm' && !chat.is_saved && chat.other_user && onlineUsers.has(chat.other_user.id);
             const typingNames = Object.values(typingByChat[chat.id] || {});
             const last = chat.last_message;
             const isOutLast = last && last.sender_id === me.id;
+            const draft = draftsByChat[chat.id];
 
-            // Distinct calm visual avatar for group/channel vs user portrait
+            // Distinct visual avatar for Saved Messages / group / channel vs user portrait
             const isCustomAvatar =
-              chat.type === 'dm' ||
-              (chat.avatar_url && !chat.avatar_url.includes('quki-logo'));
+              !chat.is_saved &&
+              (chat.type === 'dm' || (chat.avatar_url && !chat.avatar_url.includes('quki-logo')));
 
             return (
               <button
@@ -317,7 +237,11 @@ export const ChatSidebar: React.FC<Props> = ({
                 }`}
               >
                 <div className="relative shrink-0">
-                  {isCustomAvatar ? (
+                  {chat.is_saved ? (
+                    <div className="w-[48px] h-[48px] rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shadow-sm">
+                      <Bookmark className="w-5 h-5 fill-white" />
+                    </div>
+                  ) : isCustomAvatar ? (
                     <img
                       src={chat.avatar_url || '/assets/quki-logo.png'}
                       alt=""
@@ -372,6 +296,13 @@ export const ChatSidebar: React.FC<Props> = ({
                           }`}
                         />
                       )}
+                      {chat.muted && (
+                        <VolumeX
+                          className={`w-3.5 h-3.5 shrink-0 ${
+                            isSelected ? 'text-white/75' : 'text-tg-subtle'
+                          }`}
+                        />
+                      )}
                     </div>
                     <div
                       className={`flex items-center gap-1 text-[11.5px] shrink-0 ${
@@ -399,6 +330,8 @@ export const ChatSidebar: React.FC<Props> = ({
                           ? isSelected
                             ? 'text-white'
                             : 'text-tg-accent'
+                          : draft && !isSelected
+                          ? 'text-rose-500'
                           : isSelected
                           ? 'text-white/85'
                           : 'text-tg-muted'
@@ -406,6 +339,8 @@ export const ChatSidebar: React.FC<Props> = ({
                     >
                       {typingNames.length
                         ? `${typingNames[0]} печатает...`
+                        : draft && !isSelected
+                        ? `Черновик: ${draft}`
                         : last
                         ? `${
                             chat.type === 'group' && last.sender && last.sender_id !== me.id
@@ -444,42 +379,6 @@ export const ChatSidebar: React.FC<Props> = ({
           })
         )}
       </div>
-
-      {/* Telegram-Mode Frosted Glass Bottom Tab Bar */}
-      <nav className="min-h-[56px] pb-[env(safe-area-inset-bottom)] border-t glass-bar grid grid-cols-4 shrink-0 px-2">
-        {[
-          { id: 'chats' as MainTab, label: 'Чаты', Icon: MessageCircle, badge: totalUnread },
-          { id: 'feed' as MainTab, label: 'Лента', Icon: ImageIcon, badge: 0 },
-          { id: 'clips' as MainTab, label: 'Qukis', Icon: Clapperboard, badge: 0 },
-          { id: 'profile' as MainTab, label: 'Профиль', Icon: UserIcon, badge: 0 },
-        ].map(({ id, label, Icon, badge }) => {
-          const active = activeTab === id;
-          return (
-            <button
-              key={id}
-              type="button"
-              onClick={() => onTabChange(id)}
-              className={`flex flex-col items-center justify-center gap-0.5 py-1.5 relative transition-colors ${
-                active ? 'text-tg-accent' : 'text-tg-muted hover:text-tg-text'
-              }`}
-            >
-              <div
-                className={`relative px-3.5 py-1 rounded-full transition-colors ${
-                  active ? 'bg-tg-accent/15' : ''
-                }`}
-              >
-                <Icon className="w-[20px] h-[20px]" strokeWidth={active ? 2.2 : 1.8} />
-                {badge > 0 && (
-                  <span className="absolute -top-0.5 right-0.5 min-w-[16px] h-[16px] px-1 rounded-full bg-tg-accent text-white text-[10px] font-semibold flex items-center justify-center shadow-sm">
-                    {badge > 99 ? '99+' : badge}
-                  </span>
-                )}
-              </div>
-              <span className="text-[10.5px] font-medium">{label}</span>
-            </button>
-          );
-        })}
-      </nav>
     </aside>
   );
 };

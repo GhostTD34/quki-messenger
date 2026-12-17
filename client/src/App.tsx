@@ -1,15 +1,35 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getToken, setToken, socket } from './lib/api';
-import { primeCallSounds } from './lib/callSounds';
-import type { Chat, ChatFolder, MainTab, Message, Note, Post, StoryGroup, User } from './types';
+import { playMessageReceived, primeCallSounds } from './lib/callSounds';
+import {
+  applyPrefsToDom,
+  clearAllDrafts,
+  getAllDrafts,
+  getPrefs,
+  updatePrefs,
+  type AccentKey,
+  type QukiPrefs,
+} from './lib/prefs';
+import type {
+  Chat,
+  ChatFolder,
+  MainTab,
+  Message,
+  Note,
+  NotificationItem,
+  Post,
+  StoryGroup,
+  User,
+} from './types';
 import { AuthScreen } from './components/AuthScreen';
+import { AppNav } from './components/AppNav';
 import { ChatSidebar } from './components/ChatSidebar';
 import { ChatWindow } from './components/ChatWindow';
 import { FeedView, MinimalPostItem } from './components/FeedView';
 import { ClipsView } from './components/ClipsView';
 import { ExploreView } from './components/ExploreView';
 import { ProfileView } from './components/ProfileView';
-import { SocialDock } from './components/SocialDock';
+import { SettingsView } from './components/SettingsView';
 import { StoryViewer } from './components/StoryViewer';
 import { CallOverlay, type CallSession } from './components/CallOverlay';
 import { WatchTogetherOverlay } from './components/WatchTogetherOverlay';
@@ -25,8 +45,10 @@ import {
   NewChatModal,
   NoteModal,
   NotePreviewModal,
+  NotificationsModal,
   QuickCreateModal,
   SharePostModal,
+  UserListModal,
 } from './components/Modals';
 
 export default function App() {
@@ -34,13 +56,17 @@ export default function App() {
   const [booting, setBooting] = useState(true);
   const [demoAccounts, setDemoAccounts] = useState<User[]>([]);
 
-  const [dark, setDark] = useState<boolean>(() => localStorage.getItem('quki_dark') !== '0');
+  const [prefs, setPrefs] = useState<QukiPrefs>(() => getPrefs());
+  const [dark, setDark] = useState<boolean>(() => applyPrefsToDom(getPrefs()));
   const [activeTab, setActiveTab] = useState<MainTab>('chats');
   const [prevTab, setPrevTab] = useState<MainTab>('feed');
   const [feedMode, setFeedMode] = useState<'feed' | 'following'>('feed');
   const [profileUsername, setProfileUsername] = useState<string>('');
+  const [profileInitialTab, setProfileInitialTab] = useState<'posts' | 'channel' | 'saved'>('posts');
+  const [exploreInitialQuery, setExploreInitialQuery] = useState<string>('');
   const [folder, setFolder] = useState<ChatFolder>('all');
   const [chatSearch, setChatSearch] = useState('');
+  const [draftsByChat, setDraftsByChat] = useState<Record<number, string>>(() => getAllDrafts());
 
   const [chats, setChats] = useState<Chat[]>([]);
   const [activeChatId, setActiveChatId] = useState<number | null>(null);
@@ -48,6 +74,8 @@ export default function App() {
   const [hasMoreByChat, setHasMoreByChat] = useState<Record<number, boolean>>({});
   const [onlineUsers, setOnlineUsers] = useState<Set<number>>(new Set());
   const [typingByChat, setTypingByChat] = useState<Record<number, Record<number, string>>>({});
+  const [notifications, setNotifications] = useState<NotificationItem[]>([]);
+  const [unreadNotifs, setUnreadNotifs] = useState(0);
 
   const [posts, setPosts] = useState<Post[]>([]);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
@@ -57,6 +85,8 @@ export default function App() {
   // Overlays / Modals
   const [storyViewerIdx, setStoryViewerIdx] = useState<number | null>(null);
   const [quickCreateOpen, setQuickCreateOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [userListModal, setUserListModal] = useState<{ title: string; endpoint: string } | null>(null);
   const [newChatOpen, setNewChatOpen] = useState(false);
   const [closeFriendsOpen, setCloseFriendsOpen] = useState(false);
   const [createPostMode, setCreatePostMode] = useState<'post' | 'clip' | null>(null);
@@ -91,18 +121,28 @@ export default function App() {
   const activeTabRef = useRef<MainTab>('chats');
   const feedModeRef = useRef<'feed' | 'following'>('feed');
   const callSessionRef = useRef<CallSession | null>(null);
+  const chatsRef = useRef<Chat[]>([]);
   userRef.current = user;
   activeChatRef.current = activeChatId;
   activeTabRef.current = activeTab;
   feedModeRef.current = feedMode;
   callSessionRef.current = callSession;
+  chatsRef.current = chats;
+
+  const handleUpdatePrefs = useCallback((patch: Partial<QukiPrefs>) => {
+    const next = updatePrefs(patch);
+    setPrefs(next);
+    setDark(applyPrefsToDom(next));
+  }, []);
 
   useEffect(() => {
-    document.documentElement.classList.toggle('dark', dark);
-    localStorage.setItem('quki_dark', dark ? '1' : '0');
-    const meta = document.getElementById('meta-theme-color');
-    if (meta) meta.setAttribute('content', dark ? '#080A10' : '#EAF0F8');
-  }, [dark]);
+    setDark(applyPrefsToDom(prefs));
+    if (prefs.themeMode !== 'system' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-color-scheme: dark)');
+    const onChange = () => setDark(applyPrefsToDom(getPrefs()));
+    mq.addEventListener?.('change', onChange);
+    return () => mq.removeEventListener?.('change', onChange);
+  }, [prefs]);
 
   // Keep Web Audio unlocked across taps & background returns for incoming call ringtones
   useEffect(() => {
@@ -154,6 +194,14 @@ export default function App() {
   const refreshUsers = useCallback(async (q = '') => {
     const res = await api<{ users: User[] }>(`/api/users?q=${encodeURIComponent(q)}`);
     setUsers(res.users || []);
+  }, []);
+
+  const refreshNotifications = useCallback(async () => {
+    try {
+      const res = await api<{ notifications: NotificationItem[]; unread_count: number }>('/api/notifications');
+      setNotifications(res.notifications || []);
+      setUnreadNotifs(res.unread_count || 0);
+    } catch {}
   }, []);
 
   const selectChat = useCallback(
@@ -216,6 +264,11 @@ export default function App() {
     async (u: User) => {
       setUser(u);
       setProfileUsername(u.username);
+      if (u.theme_accent && u.theme_accent !== getPrefs().accent) {
+        const next = updatePrefs({ accent: u.theme_accent as AccentKey });
+        setPrefs(next);
+        setDark(applyPrefsToDom(next));
+      }
       socket.connect();
       const [loadedChats] = await Promise.all([
         refreshChats(),
@@ -223,12 +276,13 @@ export default function App() {
         refreshStories(),
         refreshNotes(),
         refreshUsers(),
+        refreshNotifications(),
       ]);
       if (loadedChats.length > 0 && window.innerWidth >= 768) {
         await selectChat(loadedChats[0].id);
       }
     },
-    [refreshChats, refreshPosts, refreshStories, refreshNotes, refreshUsers, selectChat]
+    [refreshChats, refreshPosts, refreshStories, refreshNotes, refreshUsers, refreshNotifications, selectChat]
   );
 
   useEffect(() => {
@@ -312,10 +366,25 @@ export default function App() {
         });
 
         const viewingThis = activeChatRef.current === chat_id && activeTabRef.current === 'chats';
-        if (viewingThis && message.sender_id !== me.id) {
-          api(`/api/chats/${chat_id}/read`, { method: 'POST' }).catch(() => {});
-        } else if (message.sender_id !== me.id) {
-          showToast(`${message.sender?.display_name || 'Новое сообщение'}: ${message.text || 'Медиа'}`);
+        const chatObj = chatsRef.current.find((c) => c.id === chat_id);
+        const isMuted = Boolean(chatObj?.muted);
+
+        if (message.sender_id !== me.id) {
+          if (!isMuted) {
+            playMessageReceived();
+            if (document.hidden && getPrefs().webNotifications && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+              try {
+                new Notification(message.sender?.display_name || chatObj?.title || 'Quki', {
+                  body: message.text || 'Новое сообщение',
+                });
+              } catch {}
+            }
+          }
+          if (viewingThis) {
+            api(`/api/chats/${chat_id}/read`, { method: 'POST' }).catch(() => {});
+          } else if (!isMuted) {
+            showToast(`${message.sender?.display_name || 'Новое сообщение'}: ${message.text || 'Медиа'}`);
+          }
         }
 
         setChats((prev) => {
@@ -442,6 +511,18 @@ export default function App() {
         setChats((prev) =>
           prev.map((c) => (c.id === ev.chat_id ? { ...c, theme: ev.theme } : c))
         );
+      } else if (ev.type === 'chat:cleared') {
+        setMessagesByChat((prev) => ({ ...prev, [ev.chat_id]: [] }));
+        setChats((prev) =>
+          prev.map((c) =>
+            c.id === ev.chat_id
+              ? { ...c, last_message: null, pinned_message: null, unread_count: 0 }
+              : c
+          )
+        );
+      } else if (ev.type === 'notification:new' && ev.notification) {
+        setNotifications((prev) => [ev.notification, ...prev.slice(0, 49)]);
+        setUnreadNotifs((c) => c + 1);
       } else if (ev.type === 'chat:created') {
         refreshChats();
       } else if (ev.type === 'post:new') {
@@ -552,12 +633,16 @@ export default function App() {
     setUsers([]);
     setOnlineUsers(new Set());
     setTypingByChat({});
+    setNotifications([]);
+    setUnreadNotifs(0);
     setActiveTab('chats');
     setFeedMode('feed');
     setFolder('all');
     setChatSearch('');
     setStoryViewerIdx(null);
     setQuickCreateOpen(false);
+    setNotificationsOpen(false);
+    setUserListModal(null);
     setNewChatOpen(false);
     setCloseFriendsOpen(false);
     setCreatePostMode(null);
@@ -577,10 +662,41 @@ export default function App() {
     earlyIceRef.current = {};
   };
 
-  const openProfile = (uname: string) => {
+  const openProfile = (uname: string, tab: 'posts' | 'channel' | 'saved' = 'posts') => {
     if (activeTab !== 'profile') setPrevTab(activeTab);
     setProfileUsername(uname);
+    setProfileInitialTab(tab);
     setActiveTab('profile');
+  };
+
+  const openSavedMessages = async () => {
+    try {
+      const res = await api<{ chat: Chat }>('/api/chats/saved', { method: 'POST' });
+      await refreshChats();
+      await selectChat(res.chat.id);
+    } catch (err: any) {
+      showToast(err.message);
+    }
+  };
+
+  const handleOpenHashtag = (tag: string) => {
+    setExploreInitialQuery(tag);
+    setActiveTab('explore');
+  };
+
+  const handleCallLog = async (peerId: number, text: string, durationSec: number) => {
+    try {
+      const res = await api<{ chat: Chat }>('/api/chats/dm', {
+        method: 'POST',
+        json: { user_id: peerId },
+      });
+      const fd = new FormData();
+      fd.append('kind', 'call');
+      fd.append('text', text);
+      fd.append('duration_sec', String(durationSec));
+      await api(`/api/chats/${res.chat.id}/messages`, { method: 'POST', body: fd });
+      refreshChats();
+    } catch {}
   };
 
   const startDm = async (targetUserId: number) => {
@@ -684,173 +800,252 @@ export default function App() {
 
   const isTelegramMode = activeTab === 'chats';
   const showSidebarOnMobile = isTelegramMode && activeChatId === null;
+  const hideNavOnMobile = (isTelegramMode && activeChatId !== null) || (activeTab === 'clips' && Boolean(commentsPost));
 
   return (
-    <div className="h-full w-full flex flex-col overflow-hidden quki-ambient">
-      {isTelegramMode ? (
-        /* ==================== MODE 1: TELEGRAM CHATS ==================== */
-        <div className="flex-1 min-h-0 w-full flex overflow-hidden">
-          <div
-            className={`${
-              showSidebarOnMobile ? 'flex w-full md:w-auto' : 'hidden md:flex'
-            } h-full shrink-0`}
-          >
-            <ChatSidebar
-              me={user}
-              chats={chats}
-              activeChatId={activeChatId}
-              activeTab={activeTab}
-              folder={folder}
-              search={chatSearch}
-              onlineUsers={onlineUsers}
-              typingByChat={typingByChat}
-              storyGroups={storyGroups}
-              notes={notes}
-              dark={dark}
-              totalUnread={totalUnread}
-              onSelectChat={selectChat}
-              onTabChange={(t) => {
-                if (t === 'profile') setProfileUsername(user.username);
-                setActiveTab(t);
-              }}
-              onFolderChange={setFolder}
-              onSearchChange={setChatSearch}
-              onToggleTheme={() => setDark((d) => !d)}
-              onNewChat={() => setNewChatOpen(true)}
-              onCreatePost={() => setCreatePostMode('post')}
-              onCreateStory={() => setCreateStoryOpen(true)}
-              onEditNote={() => setNoteModalOpen(true)}
-              onInspectNote={(n) => setInspectNote(n)}
-              onOpenStory={(idx) => setStoryViewerIdx(idx)}
-              onOpenProfile={openProfile}
-              onLogout={handleLogout}
-            />
+    <div className="h-full w-full flex flex-col md:flex-row overflow-hidden quki-ambient">
+      {/* Unified Primary Nav: Left vertical rail on Desktop + Single Constant 5-slot Dock on Mobile */}
+      <AppNav
+        me={user}
+        activeTab={activeTab}
+        isOwnProfile={!profileUsername || profileUsername === user.username}
+        totalUnread={totalUnread}
+        unreadNotifs={unreadNotifs}
+        hideOnMobile={hideNavOnMobile}
+        onSelectTab={(t) => {
+          if (t === 'chats' && activeTab === 'chats' && window.innerWidth < 768) {
+            setActiveChatId(null);
+            return;
+          }
+          if (t === 'profile') {
+            setProfileUsername(user.username);
+            setProfileInitialTab('posts');
+          }
+          if (t === 'explore') setExploreInitialQuery('');
+          setActiveTab(t);
+        }}
+        onOpenCreate={() => setQuickCreateOpen(true)}
+        onOpenNotifications={() => setNotificationsOpen(true)}
+      />
+
+      {/* Main Stage */}
+      <div className="flex-1 min-h-0 min-w-0 flex overflow-hidden relative bg-transparent">
+        {isTelegramMode ? (
+          <div className="flex-1 min-h-0 w-full flex overflow-hidden">
+            <div
+              className={`${
+                showSidebarOnMobile ? 'flex w-full md:w-auto' : 'hidden md:flex'
+              } h-full shrink-0`}
+            >
+              <ChatSidebar
+                me={user}
+                chats={chats}
+                activeChatId={activeChatId}
+                activeTab={activeTab}
+                folder={folder}
+                search={chatSearch}
+                onlineUsers={onlineUsers}
+                typingByChat={typingByChat}
+                draftsByChat={draftsByChat}
+                storyGroups={storyGroups}
+                notes={notes}
+                onSelectChat={selectChat}
+                onOpenSettings={() => {
+                  setPrevTab('chats');
+                  setActiveTab('settings');
+                }}
+                onOpenSaved={openSavedMessages}
+                onFolderChange={setFolder}
+                onSearchChange={setChatSearch}
+                onNewChat={() => setNewChatOpen(true)}
+                onCreateStory={() => setCreateStoryOpen(true)}
+                onEditNote={() => setNoteModalOpen(true)}
+                onInspectNote={(n) => setInspectNote(n)}
+                onOpenStory={(idx) => setStoryViewerIdx(idx)}
+                onOpenProfile={(uname) => openProfile(uname)}
+              />
+            </div>
+
+            <main
+              className={`${
+                showSidebarOnMobile ? 'hidden md:flex' : 'flex'
+              } flex-1 min-w-0 h-full flex-col relative`}
+            >
+              <ChatWindow
+                me={user}
+                chat={activeChat}
+                messages={activeChat ? messagesByChat[activeChat.id] || [] : []}
+                hasMore={activeChat ? Boolean(hasMoreByChat[activeChat.id]) : false}
+                dark={dark}
+                onlineUsers={onlineUsers}
+                typingNames={activeChat ? Object.values(typingByChat[activeChat.id] || {}) : []}
+                onLoadOlder={loadOlderMessages}
+                onBackMobile={() => setActiveChatId(null)}
+                onRefreshChats={refreshChats}
+                onDraftChange={(cid, val) =>
+                  setDraftsByChat((prev) => {
+                    const copy = { ...prev };
+                    if (val.trim()) copy[cid] = val;
+                    else delete copy[cid];
+                    return copy;
+                  })
+                }
+                onOpenProfile={(uname) => openProfile(uname)}
+                onOpenGroupInfo={(c) => setGroupInfoChatId(c.id)}
+                onOpenPostModal={(p) => setLightboxPost(p)}
+                onForwardMessage={(m) => setForwardMsg(m)}
+                onStartCall={(peer, video) => setCallSession({ direction: 'outgoing', peer, video })}
+                onStartWatchTogether={handleStartWatchTogether}
+                onHashtagClick={handleOpenHashtag}
+                onNewChat={() => setNewChatOpen(true)}
+                onOpenSaved={openSavedMessages}
+                onOpenFeed={() => setActiveTab('feed')}
+                onOpenSettings={() => {
+                  setPrevTab('chats');
+                  setActiveTab('settings');
+                }}
+                onBurnPhoto={handleBurnPhoto}
+                onZoomImage={(url) => setZoomImg(url)}
+                onToast={showToast}
+              />
+            </main>
           </div>
+        ) : (
+          <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden relative bg-transparent">
+            {activeTab === 'feed' && (
+              <FeedView
+                me={user}
+                users={users}
+                posts={posts}
+                feedMode={feedMode}
+                storyGroups={storyGroups}
+                notes={notes}
+                unreadNotifs={unreadNotifs}
+                onFeedModeChange={handleFeedModeChange}
+                onOpenNotifications={() => setNotificationsOpen(true)}
+                onOpenCreate={() => setQuickCreateOpen(true)}
+                onUpdatePost={updatePostInState}
+                onDeletePost={deletePostInState}
+                onFollowToggle={updateFollowInPosts}
+                onOpenProfile={(uname) => openProfile(uname)}
+                onOpenComments={(p) => setCommentsPost(p)}
+                onOpenLikes={(p) =>
+                  setUserListModal({
+                    title: 'Нравится',
+                    endpoint: `/api/posts/${p.id}/likes`,
+                  })
+                }
+                onHashtagClick={handleOpenHashtag}
+                onShareToChat={(p) => setSharePost(p)}
+                onOpenExplore={() => {
+                  setExploreInitialQuery('');
+                  setActiveTab('explore');
+                }}
+                onOpenStory={(idx) => setStoryViewerIdx(idx)}
+                onCreateStory={() => setCreateStoryOpen(true)}
+                onEditNote={() => setNoteModalOpen(true)}
+                onInspectNote={(n) => setInspectNote(n)}
+                onToast={showToast}
+              />
+            )}
 
-          <main
-            className={`${
-              showSidebarOnMobile ? 'hidden md:flex' : 'flex'
-            } flex-1 min-w-0 h-full flex-col relative`}
-          >
-            <ChatWindow
-              me={user}
-              chat={activeChat}
-              messages={activeChat ? messagesByChat[activeChat.id] || [] : []}
-              hasMore={activeChat ? Boolean(hasMoreByChat[activeChat.id]) : false}
-              dark={dark}
-              onlineUsers={onlineUsers}
-              typingNames={activeChat ? Object.values(typingByChat[activeChat.id] || {}) : []}
-              onLoadOlder={loadOlderMessages}
-              onBackMobile={() => setActiveChatId(null)}
-              onRefreshChats={refreshChats}
-              onOpenProfile={openProfile}
-              onOpenGroupInfo={(c) => setGroupInfoChatId(c.id)}
-              onOpenPostModal={(p) => setLightboxPost(p)}
-              onForwardMessage={(m) => setForwardMsg(m)}
-              onStartCall={(peer, video) => setCallSession({ direction: 'outgoing', peer, video })}
-              onStartWatchTogether={handleStartWatchTogether}
-              onBurnPhoto={handleBurnPhoto}
-              onZoomImage={(url) => setZoomImg(url)}
-              onToast={showToast}
-            />
-          </main>
-        </div>
-      ) : (
-        /* ==================== MODE 2: MORPHED SOCIAL MODE (FEED / QUKIS / EXPLORE / PROFILE) ==================== */
-        <div className="flex-1 min-h-0 w-full flex flex-col overflow-hidden relative bg-transparent">
-          {activeTab === 'feed' && (
-            <FeedView
-              me={user}
-              posts={posts}
-              feedMode={feedMode}
-              storyGroups={storyGroups}
-              notes={notes}
-              dark={dark}
-              onFeedModeChange={handleFeedModeChange}
-              onToggleTheme={() => setDark((d) => !d)}
-              onUpdatePost={updatePostInState}
-              onDeletePost={deletePostInState}
-              onFollowToggle={updateFollowInPosts}
-              onOpenProfile={openProfile}
-              onOpenComments={(p) => setCommentsPost(p)}
-              onShareToChat={(p) => setSharePost(p)}
-              onOpenExplore={() => setActiveTab('explore')}
-              onOpenStory={(idx) => setStoryViewerIdx(idx)}
-              onCreateStory={() => setCreateStoryOpen(true)}
-              onEditNote={() => setNoteModalOpen(true)}
-              onInspectNote={(n) => setInspectNote(n)}
-              onToast={showToast}
-            />
-          )}
+            {activeTab === 'clips' && (
+              <ClipsView
+                me={user}
+                posts={posts}
+                onUpdatePost={updatePostInState}
+                onFollowToggle={updateFollowInPosts}
+                onOpenProfile={(uname) => openProfile(uname)}
+                onOpenComments={(p) => setCommentsPost(p)}
+                onShareToChat={(p) => setSharePost(p)}
+                onCreateClip={() => setCreatePostMode('clip')}
+                onToast={showToast}
+              />
+            )}
 
-          {activeTab === 'clips' && (
-            <ClipsView
-              me={user}
-              posts={posts}
-              onUpdatePost={updatePostInState}
-              onFollowToggle={updateFollowInPosts}
-              onOpenProfile={openProfile}
-              onOpenComments={(p) => setCommentsPost(p)}
-              onShareToChat={(p) => setSharePost(p)}
-              onCreateClip={() => setCreatePostMode('clip')}
-              onToast={showToast}
-            />
-          )}
+            {activeTab === 'explore' && (
+              <ExploreView
+                me={user}
+                users={users}
+                posts={posts}
+                initialQuery={exploreInitialQuery}
+                onBackToFeed={() => setActiveTab('feed')}
+                onRefreshUsers={refreshUsers}
+                onFollowToggle={updateFollowInPosts}
+                onStartDm={startDm}
+                onOpenProfile={(uname) => openProfile(uname)}
+                onOpenPostModal={(p) => setLightboxPost(p)}
+                onToast={showToast}
+              />
+            )}
 
-          {activeTab === 'explore' && (
-            <ExploreView
-              me={user}
-              users={users}
-              posts={posts}
-              onBackToFeed={() => setActiveTab('feed')}
-              onRefreshUsers={refreshUsers}
-              onFollowToggle={updateFollowInPosts}
-              onStartDm={startDm}
-              onOpenProfile={openProfile}
-              onOpenPostModal={(p) => setLightboxPost(p)}
-              onToast={showToast}
-            />
-          )}
+            {activeTab === 'profile' && (
+              <ProfileView
+                username={profileUsername || user.username}
+                initialTab={profileInitialTab}
+                globalPosts={posts}
+                storyGroups={storyGroups}
+                onBack={() => setActiveTab(prevTab)}
+                onOpenSettings={() => {
+                  setPrevTab('profile');
+                  setActiveTab('settings');
+                }}
+                onOpenStory={(idx) => setStoryViewerIdx(idx)}
+                onOpenFollowers={(uname) =>
+                  setUserListModal({
+                    title: 'Подписчики',
+                    endpoint: `/api/users/${encodeURIComponent(uname)}/followers`,
+                  })
+                }
+                onOpenFollowing={(uname) =>
+                  setUserListModal({
+                    title: 'Подписки',
+                    endpoint: `/api/users/${encodeURIComponent(uname)}/following`,
+                  })
+                }
+                onStartDm={startDm}
+                onOpenChannel={async (cid) => {
+                  await refreshChats();
+                  await selectChat(cid);
+                }}
+                onOpenPostModal={(p) => setLightboxPost(p)}
+                onEditProfile={(prof, onDone) => setEditProfileState({ profile: prof, onDone })}
+                onOpenCreate={() => setQuickCreateOpen(true)}
+                onToast={showToast}
+              />
+            )}
 
-          {activeTab === 'profile' && (
-            <ProfileView
-              username={profileUsername || user.username}
-              globalPosts={posts}
-              storyGroups={storyGroups}
-              dark={dark}
-              onToggleTheme={() => setDark((d) => !d)}
-              onBack={() => setActiveTab(prevTab)}
-              onOpenStory={(idx) => setStoryViewerIdx(idx)}
-              onStartDm={startDm}
-              onOpenChannel={async (cid) => {
-                await refreshChats();
-                await selectChat(cid);
-              }}
-              onOpenCloseFriends={() => setCloseFriendsOpen(true)}
-              onOpenPostModal={(p) => setLightboxPost(p)}
-              onEditProfile={(prof, onDone) => setEditProfileState({ profile: prof, onDone })}
-              onLogout={handleLogout}
-              onToast={showToast}
-            />
-          )}
-
-          {/* Hide SocialDock when Qukis Comments drawer is open so dock never bleeds through */}
-          {!(activeTab === 'clips' && commentsPost) && (
-            <SocialDock
-              me={user}
-              activeTab={activeTab}
-              isOwnProfile={!profileUsername || profileUsername === user.username}
-              totalUnread={totalUnread}
-              onGoChats={() => setActiveTab('chats')}
-              onSelectTab={(t) => {
-                if (t === 'profile') setProfileUsername(user.username);
-                setActiveTab(t);
-              }}
-              onOpenCreate={() => setQuickCreateOpen(true)}
-            />
-          )}
-        </div>
-      )}
+            {activeTab === 'settings' && (
+              <SettingsView
+                me={user}
+                prefs={prefs}
+                chats={chats}
+                onBack={() => setActiveTab(prevTab)}
+                onUpdatePrefs={handleUpdatePrefs}
+                onUserUpdated={(updated) => setUser(updated)}
+                onEditProfile={() =>
+                  setEditProfileState({
+                    profile: user,
+                    onDone: () => {
+                      refreshChats();
+                      refreshPosts();
+                    },
+                  })
+                }
+                onOpenCloseFriends={() => setCloseFriendsOpen(true)}
+                onOpenSavedTab={() => openProfile(user.username, 'saved')}
+                onRefreshChats={refreshChats}
+                onClearDrafts={() => {
+                  setDraftsByChat(clearAllDrafts());
+                  showToast('Локальные черновики очищены');
+                }}
+                onLogout={handleLogout}
+                onToast={showToast}
+              />
+            )}
+          </div>
+        )}
+      </div>
 
       {/* Fullscreen Overlays */}
       {storyViewerIdx !== null && storyGroups.length > 0 && (
@@ -877,6 +1072,7 @@ export default function App() {
             delete earlyIceRef.current[callSession.peer.id];
             setCallSession(null);
           }}
+          onCallLog={handleCallLog}
           onToast={showToast}
         />
       )}
@@ -901,6 +1097,31 @@ export default function App() {
           onPickClip={() => setCreatePostMode('clip')}
           onPickStory={() => setCreateStoryOpen(true)}
           onPickNote={() => setNoteModalOpen(true)}
+          onPickChat={() => setNewChatOpen(true)}
+        />
+      )}
+
+      {notificationsOpen && (
+        <NotificationsModal
+          notifications={notifications}
+          onClose={() => setNotificationsOpen(false)}
+          onMarkAllRead={() => {
+            setUnreadNotifs(0);
+            setNotifications((prev) => prev.map((n) => ({ ...n, is_read: true })));
+            api('/api/notifications/read', { method: 'POST' }).catch(() => {});
+          }}
+          onOpenProfile={(uname) => openProfile(uname)}
+          onOpenChatId={(cid) => selectChat(cid)}
+        />
+      )}
+
+      {userListModal && (
+        <UserListModal
+          title={userListModal.title}
+          endpoint={userListModal.endpoint}
+          onClose={() => setUserListModal(null)}
+          onOpenProfile={(uname) => openProfile(uname)}
+          onToast={showToast}
         />
       )}
 
@@ -1023,6 +1244,7 @@ export default function App() {
       {commentsPost && (
         <CommentsModal
           post={commentsPost}
+          meId={user.id}
           drawer={activeTab === 'clips'}
           onClose={() => setCommentsPost(null)}
           onCountChange={(count) => {

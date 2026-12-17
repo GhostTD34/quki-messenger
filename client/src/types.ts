@@ -6,6 +6,9 @@ export interface User {
   avatar_url: string;
   is_verified: boolean;
   theme_accent: string;
+  privacy_last_seen?: 'everyone' | 'close_friends' | 'nobody';
+  privacy_read_receipts?: boolean;
+  is_blocked?: boolean;
   last_seen: number;
   online: boolean;
   following?: boolean;
@@ -94,7 +97,8 @@ export interface Message {
     | 'video_note'
     | 'secret_image'
     | 'shared_post'
-    | 'story_reply';
+    | 'story_reply'
+    | 'call';
   text: string;
   media_url: string;
   reply_to: { id: number; text: string; sender_name: string } | null;
@@ -135,6 +139,8 @@ export interface Chat {
   avatar_url: string;
   theme: 'obsidian' | 'neon' | 'aurora' | 'sunset';
   pinned: boolean;
+  muted?: boolean;
+  is_saved?: boolean;
   pinned_message?: Message | null;
   linked_user_id?: number | null;
   role: string;
@@ -148,5 +154,20 @@ export interface Chat {
   updated_at: number;
 }
 
-export type MainTab = 'chats' | 'feed' | 'clips' | 'explore' | 'profile';
+export interface NotificationItem {
+  id: number;
+  kind: 'like' | 'comment' | 'follow' | 'story_reply' | string;
+  entity_id: number;
+  text: string;
+  is_read: boolean;
+  created_at: number;
+  actor: User | null;
+}
+
+export interface StoryViewerItem {
+  user: User;
+  viewed_at: number;
+}
+
+export type MainTab = 'chats' | 'feed' | 'clips' | 'explore' | 'profile' | 'settings';
 export type ChatFolder = 'all' | 'dm' | 'group' | 'channel';

@@ -196,6 +196,28 @@ def init_db():
             FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
         );
 
+        CREATE TABLE IF NOT EXISTS blocked_users (
+            user_id INTEGER NOT NULL,
+            blocked_id INTEGER NOT NULL,
+            created_at INTEGER NOT NULL,
+            PRIMARY KEY (user_id, blocked_id),
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (blocked_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE TABLE IF NOT EXISTS notifications (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_id INTEGER NOT NULL,
+            actor_id INTEGER NOT NULL,
+            kind TEXT NOT NULL,
+            entity_id INTEGER DEFAULT 0,
+            text TEXT DEFAULT '',
+            is_read INTEGER DEFAULT 0,
+            created_at INTEGER NOT NULL,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE,
+            FOREIGN KEY (actor_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
         CREATE TABLE IF NOT EXISTS app_meta (
             key TEXT PRIMARY KEY,
             value TEXT NOT NULL
@@ -211,10 +233,14 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_chats_linked ON chats(linked_user_id);
         CREATE INDEX IF NOT EXISTS idx_notes_exp ON notes(expires_at);
         CREATE INDEX IF NOT EXISTS idx_stories_exp ON stories(expires_at);
+        CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, id DESC);
         """
     )
 
     # Safe incremental migrations for existing databases
+    _ensure_column(cur, "users", "privacy_last_seen", "TEXT DEFAULT 'everyone'")
+    _ensure_column(cur, "users", "privacy_read_receipts", "INTEGER DEFAULT 1")
+    _ensure_column(cur, "chat_members", "muted", "INTEGER DEFAULT 0")
     _ensure_column(cur, "notes", "close_friends_only", "INTEGER DEFAULT 0")
     _ensure_column(cur, "stories", "close_friends_only", "INTEGER DEFAULT 0")
     _ensure_column(cur, "posts", "media_items", "TEXT DEFAULT '[]'")
