@@ -2,6 +2,11 @@ export interface User {
   id: number;
   username: string;
   display_name: string;
+  first_name?: string;
+  last_name?: string;
+  phone?: string;
+  email?: string;
+  is_dev?: boolean;
   bio: string;
   avatar_url: string;
   is_verified: boolean;

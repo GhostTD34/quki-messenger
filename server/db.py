@@ -39,12 +39,31 @@ def init_db():
             id INTEGER PRIMARY KEY AUTOINCREMENT,
             username TEXT NOT NULL UNIQUE,
             display_name TEXT NOT NULL,
+            first_name TEXT DEFAULT '',
+            last_name TEXT DEFAULT '',
+            phone TEXT DEFAULT '',
+            email TEXT DEFAULT '',
+            phone_verified INTEGER DEFAULT 0,
+            email_verified INTEGER DEFAULT 0,
+            is_dev INTEGER DEFAULT 0,
             password_hash TEXT NOT NULL,
             bio TEXT DEFAULT '',
             avatar_url TEXT DEFAULT '',
             is_verified INTEGER DEFAULT 0,
             theme_accent TEXT DEFAULT 'blue',
             last_seen INTEGER DEFAULT 0,
+            created_at INTEGER NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS verification_codes (
+            id INTEGER PRIMARY KEY AUTOINCREMENT,
+            target TEXT NOT NULL,
+            channel TEXT NOT NULL,
+            purpose TEXT NOT NULL,
+            code_hash TEXT NOT NULL,
+            attempts INTEGER DEFAULT 0,
+            expires_at INTEGER NOT NULL,
+            used INTEGER DEFAULT 0,
             created_at INTEGER NOT NULL
         );
 
@@ -234,12 +253,22 @@ def init_db():
         CREATE INDEX IF NOT EXISTS idx_notes_exp ON notes(expires_at);
         CREATE INDEX IF NOT EXISTS idx_stories_exp ON stories(expires_at);
         CREATE INDEX IF NOT EXISTS idx_notifications_user ON notifications(user_id, id DESC);
+        CREATE INDEX IF NOT EXISTS idx_vc_target ON verification_codes(target, channel, purpose, id DESC);
         """
     )
 
     # Safe incremental migrations for existing databases
     _ensure_column(cur, "users", "privacy_last_seen", "TEXT DEFAULT 'everyone'")
     _ensure_column(cur, "users", "privacy_read_receipts", "INTEGER DEFAULT 1")
+    _ensure_column(cur, "users", "first_name", "TEXT DEFAULT ''")
+    _ensure_column(cur, "users", "last_name", "TEXT DEFAULT ''")
+    _ensure_column(cur, "users", "phone", "TEXT DEFAULT ''")
+    _ensure_column(cur, "users", "email", "TEXT DEFAULT ''")
+    _ensure_column(cur, "users", "phone_verified", "INTEGER DEFAULT 0")
+    _ensure_column(cur, "users", "email_verified", "INTEGER DEFAULT 0")
+    _ensure_column(cur, "users", "is_dev", "INTEGER DEFAULT 0")
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone != ''")
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email != ''")
     _ensure_column(cur, "chat_members", "muted", "INTEGER DEFAULT 0")
     _ensure_column(cur, "notes", "close_friends_only", "INTEGER DEFAULT 0")
     _ensure_column(cur, "stories", "close_friends_only", "INTEGER DEFAULT 0")
@@ -284,7 +313,59 @@ def init_db():
     count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
     if count == 0:
         _seed_demo_data(conn)
+    _ensure_dev_account(conn)
     conn.close()
+
+
+def _ensure_dev_account(conn: sqlite3.Connection):
+    """Idempotently ensure the developer bypass account (email: 123456, password: 654321) exists."""
+    cur = conn.cursor()
+    existing = cur.execute(
+        "SELECT id FROM users WHERE email='123456' OR username='qukidev' LIMIT 1"
+    ).fetchone()
+    if existing:
+        cur.execute(
+            "UPDATE users SET is_dev=1, email='123456', email_verified=1, phone_verified=1 WHERE id=?",
+            (existing["id"],),
+        )
+        conn.commit()
+        return
+
+    now = int(time.time())
+    cur.execute(
+        """
+        INSERT INTO users(
+            username, display_name, first_name, last_name,
+            phone, email, phone_verified, email_verified, is_dev,
+            password_hash, bio, avatar_url, is_verified, theme_accent, last_seen, created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            "qukidev",
+            "Developer",
+            "Developer",
+            "Quki",
+            "",
+            "123456",
+            1,
+            1,
+            1,
+            hash_password("654321"),
+            "Аккаунт разработчика Quki",
+            "/assets/quki-logo.png",
+            1,
+            "blue",
+            now,
+            now,
+        ),
+    )
+    dev_id = cur.lastrowid
+    for crow in cur.execute("SELECT id FROM chats WHERE type='channel' AND title='Quki Updates'").fetchall():
+        cur.execute(
+            "INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)",
+            (crow["id"], dev_id, now),
+        )
+    conn.commit()
 
 
 def _seed_demo_data(conn: sqlite3.Connection):

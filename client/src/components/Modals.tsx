@@ -1204,8 +1204,8 @@ export const EditProfileModal: React.FC<{
   const save = async () => {
     if (busy) return;
     const cleanUser = username.trim().replace(/^@/, '').toLowerCase();
-    if (!/^[a-z0-9_]{3,24}$/.test(cleanUser)) {
-      return onToast('Логин: 3–24 латинских символа, цифры или _');
+    if (cleanUser !== profile.username.toLowerCase() && !/^[a-z][a-z0-9]{4,31}$/.test(cleanUser)) {
+      return onToast('Юзернейм: от 5 символов, с английской буквы, только латиница и цифры');
     }
     if (!displayName.trim()) return onToast('Введите имя');
     setBusy(true);

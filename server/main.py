@@ -29,8 +29,31 @@ from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .auth import create_token, dummy_verify_password, hash_password, verify_password, verify_token
+from .auth import (
+    create_action_token,
+    create_token,
+    dummy_verify_password,
+    generate_otp_code,
+    hash_otp,
+    hash_password,
+    verify_action_token,
+    verify_otp,
+    verify_password,
+    verify_token,
+)
 from .db import DATA_DIR, ROOT_DIR, get_conn, init_db
+from .otp import (
+    generate_initials_avatar,
+    is_valid_email,
+    is_valid_phone,
+    mask_email,
+    mask_phone,
+    normalize_email,
+    normalize_phone,
+    normalize_username,
+    send_otp,
+    username_error,
+)
 from .seed_media import ensure_seed_media
 
 BUNDLED_UPLOADS_DIR = ROOT_DIR / "uploads"
@@ -83,13 +106,19 @@ _AUTH_RATE_BUCKETS: Dict[str, List[float]] = defaultdict(list)
 
 def _check_auth_rate(request: Request, limit: int = 20, window_sec: float = 60.0):
     ip = (request.client.host if request.client else "") or "unknown"
+    route = ""
+    try:
+        route = getattr(request, "url", None).path if getattr(request, "url", None) else ""
+    except Exception:
+        route = ""
+    key = f"{ip}:{route}" if route else ip
     now = time.monotonic()
-    bucket = [t for t in _AUTH_RATE_BUCKETS[ip] if now - t < window_sec]
+    bucket = [t for t in _AUTH_RATE_BUCKETS[key] if now - t < window_sec]
     if len(bucket) >= limit:
-        _AUTH_RATE_BUCKETS[ip] = bucket
+        _AUTH_RATE_BUCKETS[key] = bucket
         raise HTTPException(status_code=429, detail="Слишком много попыток — подождите минуту")
     bucket.append(now)
-    _AUTH_RATE_BUCKETS[ip] = bucket
+    _AUTH_RATE_BUCKETS[key] = bucket
 
 
 # -------------------- WebSocket Connection Hub --------------------
@@ -229,6 +258,11 @@ def _user_brief(row, viewer_id: Optional[int] = None, conn=None) -> dict:
     if viewer_id is not None and viewer_id == uid:
         data["privacy_last_seen"] = privacy_ls
         data["privacy_read_receipts"] = privacy_rr
+        data["first_name"] = _row_get(row, "first_name", "") or ""
+        data["last_name"] = _row_get(row, "last_name", "") or ""
+        data["phone"] = _row_get(row, "phone", "") or ""
+        data["email"] = _row_get(row, "email", "") or ""
+        data["is_dev"] = bool(_row_get(row, "is_dev", 0))
     return data
 
 
@@ -606,80 +640,529 @@ def _enrich_chat(conn, chat_row, viewer_id: int) -> dict:
 
 
 # -------------------- Auth Endpoints --------------------
-class RegisterReq(BaseModel):
-    username: str
-    display_name: str
+def _issue_otp(conn, target: str, channel: str, purpose: str) -> dict:
+    now = int(time.time())
+    last = conn.execute(
+        "SELECT created_at FROM verification_codes WHERE target=? AND channel=? AND purpose=? ORDER BY id DESC LIMIT 1",
+        (target, channel, purpose),
+    ).fetchone()
+    if last and now - int(last["created_at"]) < 30:
+        wait = 30 - (now - int(last["created_at"]))
+        raise HTTPException(
+            status_code=429,
+            detail=f"Подождите {wait} сек. перед повторной отправкой кода",
+        )
+    conn.execute(
+        "UPDATE verification_codes SET used=1 WHERE target=? AND channel=? AND purpose=? AND used=0",
+        (target, channel, purpose),
+    )
+    code = generate_otp_code()
+    code_hash = hash_otp(code, target, purpose)
+    conn.execute(
+        "INSERT INTO verification_codes(target, channel, purpose, code_hash, attempts, expires_at, used, created_at) VALUES (?,?,?,?,0,?,0,?)",
+        (target, channel, purpose, code_hash, now + 600, now),
+    )
+    conn.commit()
+    mode, delivered = send_otp(channel, target, code, purpose)
+    res = {
+        "sent": True,
+        "channel": channel,
+        "delivery_mode": mode,
+        "masked_target": mask_phone(target) if channel == "phone" else mask_email(target),
+        "expires_in": 600,
+        "cooldown": 30,
+        "dev_mode": not delivered,
+    }
+    if not delivered:
+        res["dev_code"] = code
+    return res
+
+
+def _check_otp(conn, target: str, channel: str, purpose: str, code: str) -> None:
+    clean_code = re.sub(r"\D", "", code or "")
+    if len(clean_code) != 6:
+        raise HTTPException(status_code=400, detail="Введите 6-значный код")
+    now = int(time.time())
+    row = conn.execute(
+        "SELECT * FROM verification_codes WHERE target=? AND channel=? AND purpose=? AND used=0 ORDER BY id DESC LIMIT 1",
+        (target, channel, purpose),
+    ).fetchone()
+    if not row or int(row["expires_at"]) < now:
+        raise HTTPException(status_code=400, detail="Код истёк или не найден. Запросите новый")
+    if int(row["attempts"]) >= 5:
+        conn.execute("UPDATE verification_codes SET used=1 WHERE id=?", (row["id"],))
+        conn.commit()
+        raise HTTPException(status_code=429, detail="Слишком много неверных попыток. Запросите новый код")
+    if not verify_otp(clean_code, target, purpose, row["code_hash"]):
+        conn.execute("UPDATE verification_codes SET attempts=attempts+1 WHERE id=?", (row["id"],))
+        conn.commit()
+        left = max(0, 4 - int(row["attempts"]))
+        raise HTTPException(status_code=400, detail=f"Неверный код (осталось попыток: {left})")
+    conn.execute("UPDATE verification_codes SET used=1 WHERE id=?", (row["id"],))
+    conn.commit()
+
+
+class PhoneReq(BaseModel):
+    phone: str
+
+
+class EmailReq(BaseModel):
+    email: str
+
+
+class VerifyCodeReq(BaseModel):
+    target: str
+    code: str
+
+
+class LoginStartReq(BaseModel):
+    identifier: str
+
+
+class LoginEmailReq(BaseModel):
+    phone: str
+    email: str
+    channel: str = "email"
+
+
+class LoginVerifyReq(BaseModel):
+    phone: str
+    email: str
+    channel: str = "email"
+    code: str
+
+
+class LoginCompleteReq(BaseModel):
+    login_proof: str
     password: str
 
 
-class LoginReq(BaseModel):
-    username: str
+class DevLoginReq(BaseModel):
+    email: str
     password: str
+
+
+class ForgotSendReq(BaseModel):
+    identifier: str
+
+
+class ForgotVerifyReq(BaseModel):
+    target: str
+    channel: str
+    code: str
+
+
+class ForgotResetReq(BaseModel):
+    reset_proof: str
+    new_password: str
 
 
 @app.get("/api/demo-accounts")
 def get_demo_accounts():
+    return {"accounts": []}
+
+
+@app.get("/api/auth/check-username")
+def check_username(username: str = Query(default="")):
+    clean = normalize_username(username)
+    err = username_error(clean)
+    if err:
+        return {"username": clean, "valid": False, "available": False, "reason": err}
     conn = get_conn()
-    rows = conn.execute(
-        "SELECT id, username, display_name, bio, avatar_url, is_verified, theme_accent, last_seen FROM users WHERE username IN ('alex_quki','mira_wave','timur_dev','sofia_art') ORDER BY id"
-    ).fetchall()
-    conn.close()
-    return {"accounts": [_user_brief(r) for r in rows]}
+    try:
+        taken = conn.execute(
+            "SELECT 1 FROM users WHERE lower(username)=?", (clean,)
+        ).fetchone() is not None
+    finally:
+        conn.close()
+    return {
+        "username": clean,
+        "valid": True,
+        "available": not taken,
+        "reason": "Этот юзернейм уже занят" if taken else "Юзернейм свободен",
+    }
+
+
+@app.post("/api/auth/register/check-phone")
+def register_check_phone(req: PhoneReq, request: Request):
+    _check_auth_rate(request, limit=30)
+    phone = normalize_phone(req.phone)
+    if not is_valid_phone(phone):
+        raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
+    conn = get_conn()
+    try:
+        if conn.execute("SELECT 1 FROM users WHERE phone=?", (phone,)).fetchone():
+            raise HTTPException(status_code=409, detail="Этот номер уже зарегистрирован")
+    finally:
+        conn.close()
+    return {"ok": True, "phone": phone}
+
+
+@app.post("/api/auth/register/check-email")
+def register_check_email(req: EmailReq, request: Request):
+    _check_auth_rate(request, limit=30)
+    email = normalize_email(req.email)
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Введите корректную почту")
+    conn = get_conn()
+    try:
+        if conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (email,)).fetchone():
+            raise HTTPException(status_code=409, detail="Эта почта уже зарегистрирована")
+    finally:
+        conn.close()
+    return {"ok": True, "email": email}
+
+
+@app.post("/api/auth/register/send-phone-code")
+def register_send_phone_code(req: PhoneReq, request: Request):
+    _check_auth_rate(request, limit=20)
+    phone = normalize_phone(req.phone)
+    if not is_valid_phone(phone):
+        raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
+    conn = get_conn()
+    try:
+        if conn.execute("SELECT 1 FROM users WHERE phone=?", (phone,)).fetchone():
+            raise HTTPException(status_code=409, detail="Этот номер уже зарегистрирован")
+        return _issue_otp(conn, phone, "phone", "register")
+    finally:
+        conn.close()
+
+
+@app.post("/api/auth/register/verify-phone-code")
+def register_verify_phone_code(req: VerifyCodeReq, request: Request):
+    _check_auth_rate(request, limit=25)
+    phone = normalize_phone(req.target)
+    if not is_valid_phone(phone):
+        raise HTTPException(status_code=400, detail="Некорректный номер телефона")
+    conn = get_conn()
+    try:
+        _check_otp(conn, phone, "phone", "register", req.code)
+    finally:
+        conn.close()
+    return {
+        "verified": True,
+        "phone": phone,
+        "phone_proof": create_action_token("reg_phone", {"phone": phone}, 1800),
+    }
+
+
+@app.post("/api/auth/register/send-email-code")
+def register_send_email_code(req: EmailReq, request: Request):
+    _check_auth_rate(request, limit=20)
+    email = normalize_email(req.email)
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Введите корректную почту")
+    conn = get_conn()
+    try:
+        if conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (email,)).fetchone():
+            raise HTTPException(status_code=409, detail="Эта почта уже зарегистрирована")
+        return _issue_otp(conn, email, "email", "register")
+    finally:
+        conn.close()
+
+
+@app.post("/api/auth/register/verify-email-code")
+def register_verify_email_code(req: VerifyCodeReq, request: Request):
+    _check_auth_rate(request, limit=25)
+    email = normalize_email(req.target)
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Некорректная почта")
+    conn = get_conn()
+    try:
+        _check_otp(conn, email, "email", "register", req.code)
+    finally:
+        conn.close()
+    return {
+        "verified": True,
+        "email": email,
+        "email_proof": create_action_token("reg_email", {"email": email}, 1800),
+    }
 
 
 @app.post("/api/auth/register")
-def register(req: RegisterReq, request: Request):
-    _check_auth_rate(request)
-    username = req.username.strip().lower().lstrip("@")
-    if len(username) < 3 or len(username) > 32 or not all(c.isalnum() or c in "._" for c in username):
-        raise HTTPException(status_code=400, detail="Юзернейм: 3–32 символа (буквы, цифры, _, .)")
-    if len(req.password) < 4 or len(req.password) > 128:
-        raise HTTPException(status_code=400, detail="Пароль: от 4 до 128 символов")
-    display_name = (req.display_name.strip() or username)[:50]
+async def register(
+    request: Request,
+    phone: str = Form(...),
+    email: str = Form(...),
+    phone_proof: str = Form(...),
+    email_proof: str = Form(...),
+    password: str = Form(...),
+    first_name: str = Form(...),
+    last_name: str = Form(default=""),
+    username: str = Form(...),
+    bio: str = Form(default=""),
+    avatar: Optional[UploadFile] = File(default=None),
+):
+    _check_auth_rate(request, limit=20)
+    norm_phone = normalize_phone(phone)
+    norm_email = normalize_email(email)
+    norm_username = normalize_username(username)
+
+    phone_tok = verify_action_token(phone_proof, "reg_phone")
+    if not phone_tok or phone_tok.get("phone") != norm_phone:
+        raise HTTPException(status_code=400, detail="Подтвердите номер телефона заново")
+    email_tok = verify_action_token(email_proof, "reg_email")
+    if not email_tok or email_tok.get("email") != norm_email:
+        raise HTTPException(status_code=400, detail="Подтвердите почту заново")
+
+    if len(password) < 6 or len(password) > 128:
+        raise HTTPException(status_code=400, detail="Пароль: от 6 до 128 символов")
+
+    u_err = username_error(norm_username)
+    if u_err:
+        raise HTTPException(status_code=400, detail=u_err)
+
+    fn = first_name.strip()[:40]
+    ln = last_name.strip()[:40]
+    if not fn:
+        raise HTTPException(status_code=400, detail="Введите имя")
+    display_name = f"{fn} {ln}".strip()[:50]
+    clean_bio = bio.strip()[:240]
+
+    avatar_url = ""
+    if avatar and avatar.filename:
+        avatar_url, _ = await _save_upload(avatar, "avatars")
+    else:
+        avatar_url = generate_initials_avatar(fn, ln, norm_username, UPLOADS_DIR)
 
     conn = get_conn()
     try:
-        if conn.execute("SELECT 1 FROM users WHERE username=?", (username,)).fetchone():
-            raise HTTPException(status_code=409, detail="Этот @username уже занят")
+        if conn.execute("SELECT 1 FROM users WHERE phone=?", (norm_phone,)).fetchone():
+            raise HTTPException(status_code=409, detail="Этот номер уже зарегистрирован")
+        if conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (norm_email,)).fetchone():
+            raise HTTPException(status_code=409, detail="Эта почта уже зарегистрирована")
+        if conn.execute("SELECT 1 FROM users WHERE lower(username)=?", (norm_username,)).fetchone():
+            raise HTTPException(status_code=409, detail="Этот юзернейм уже занят")
 
         now = int(time.time())
         cur = conn.cursor()
         cur.execute(
-            "INSERT INTO users(username, display_name, password_hash, bio, avatar_url, is_verified, theme_accent, last_seen, created_at) VALUES (?,?,?,?,?,?,?,?,?)",
-            (username, display_name, hash_password(req.password), "Новый участник Quki", "/uploads/seed/av_alex.jpg", 0, "blue", now, now),
+            """
+            INSERT INTO users(
+                username, display_name, first_name, last_name,
+                phone, email, phone_verified, email_verified, is_dev,
+                password_hash, bio, avatar_url, is_verified, theme_accent, last_seen, created_at
+            ) VALUES (?,?,?,?,?,?,1,1,0,?,?,?,0,'blue',?,?)
+            """,
+            (
+                norm_username,
+                display_name,
+                fn,
+                ln,
+                norm_phone,
+                norm_email,
+                hash_password(password),
+                clean_bio,
+                avatar_url,
+                now,
+                now,
+            ),
         )
         uid = cur.lastrowid
 
-        for row in cur.execute("SELECT id FROM users WHERE username IN ('alex_quki','mira_wave')").fetchall():
-            cur.execute("INSERT OR IGNORE INTO follows(follower_id, following_id, created_at) VALUES (?,?,?)", (uid, row["id"], now))
-        # Only auto-subscribe new users to the official public Quki Updates channel (NEVER private groups!)
         for crow in cur.execute("SELECT id FROM chats WHERE type='channel' AND title='Quki Updates'").fetchall():
             cur.execute("INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)", (crow["id"], uid, now))
 
         conn.commit()
         user = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-        token = create_token(uid, username)
-        return {"token": token, "user": _user_brief(user)}
+        token = create_token(uid, norm_username)
+        return {"token": token, "user": _user_brief(user, uid)}
     finally:
         conn.close()
 
 
-@app.post("/api/auth/login")
-def login(req: LoginReq, request: Request):
-    _check_auth_rate(request)
-    username = req.username.strip().lower().lstrip("@")
+@app.post("/api/auth/login/start")
+def login_start(req: LoginStartReq, request: Request):
+    _check_auth_rate(request, limit=30)
+    raw = (req.identifier or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Введите номер телефона")
+
     conn = get_conn()
     try:
-        user = conn.execute("SELECT * FROM users WHERE username=?", (username,)).fetchone()
+        # Developer shortcut account (email: 123456)
+        dev_user = conn.execute(
+            "SELECT id, email FROM users WHERE is_dev=1 AND lower(email)=?",
+            (raw.lower(),),
+        ).fetchone()
+        if dev_user:
+            return {"mode": "dev", "email": dev_user["email"]}
+
+        phone = normalize_phone(raw)
+        if not is_valid_phone(phone):
+            raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
+        user = conn.execute("SELECT id FROM users WHERE phone=?", (phone,)).fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="Аккаунт с таким номером не найден")
+        return {"mode": "standard", "phone": phone}
+    finally:
+        conn.close()
+
+
+@app.post("/api/auth/login/email")
+def login_email_step(req: LoginEmailReq, request: Request):
+    _check_auth_rate(request, limit=20)
+    phone = normalize_phone(req.phone)
+    email = normalize_email(req.email)
+    channel = "phone" if req.channel == "phone" else "email"
+    if not is_valid_phone(phone):
+        raise HTTPException(status_code=400, detail="Некорректный номер телефона")
+    if not is_valid_email(email):
+        raise HTTPException(status_code=400, detail="Введите корректную почту")
+
+    conn = get_conn()
+    try:
+        user = conn.execute(
+            "SELECT * FROM users WHERE phone=? AND lower(email)=?",
+            (phone, email),
+        ).fetchone()
+        if not user:
+            raise HTTPException(status_code=401, detail="Номер телефона и почта не совпадают")
+        target = user["phone"] if channel == "phone" else user["email"]
+        return _issue_otp(conn, target, channel, "login")
+    finally:
+        conn.close()
+
+
+@app.post("/api/auth/login/verify-code")
+def login_verify_code(req: LoginVerifyReq, request: Request):
+    _check_auth_rate(request, limit=25)
+    phone = normalize_phone(req.phone)
+    email = normalize_email(req.email)
+    channel = "phone" if req.channel == "phone" else "email"
+    conn = get_conn()
+    try:
+        user = conn.execute(
+            "SELECT * FROM users WHERE phone=? AND lower(email)=?",
+            (phone, email),
+        ).fetchone()
+        if not user:
+            raise HTTPException(status_code=401, detail="Сессия входа недействительна")
+        target = user["phone"] if channel == "phone" else user["email"]
+        _check_otp(conn, target, channel, "login", req.code)
+        return {
+            "verified": True,
+            "login_proof": create_action_token("login_2fa", {"uid": user["id"]}, 900),
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/auth/login/complete")
+def login_complete(req: LoginCompleteReq, request: Request):
+    _check_auth_rate(request, limit=20)
+    tok = verify_action_token(req.login_proof, "login_2fa")
+    if not tok:
+        raise HTTPException(status_code=400, detail="Время подтверждения истекло. Войдите заново")
+    conn = get_conn()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE id=?", (tok["uid"],)).fetchone()
+    finally:
+        conn.close()
+    if not user or not verify_password(req.password, user["password_hash"]):
+        raise HTTPException(status_code=401, detail="Неверный пароль")
+    token = create_token(user["id"], user["username"])
+    return {"token": token, "user": _user_brief(user, user["id"])}
+
+
+@app.post("/api/auth/login")
+def login_dev_only(req: DevLoginReq, request: Request):
+    """Direct password login is allowed ONLY for the developer account (is_dev=1)."""
+    _check_auth_rate(request, limit=20)
+    ident = (req.email or "").strip().lower()
+    conn = get_conn()
+    try:
+        user = conn.execute(
+            "SELECT * FROM users WHERE is_dev=1 AND lower(email)=?",
+            (ident,),
+        ).fetchone()
     finally:
         conn.close()
     if not user:
         dummy_verify_password(req.password)
-        raise HTTPException(status_code=401, detail="Неверный логин или пароль")
+        raise HTTPException(status_code=403, detail="Вход выполняется по номеру, почте и коду подтверждения")
     if not verify_password(req.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Неверный логин или пароль")
+        raise HTTPException(status_code=401, detail="Неверный пароль")
     token = create_token(user["id"], user["username"])
-    return {"token": token, "user": _user_brief(user)}
+    return {"token": token, "user": _user_brief(user, user["id"])}
+
+
+@app.post("/api/auth/forgot/send-code")
+def forgot_send_code(req: ForgotSendReq, request: Request):
+    _check_auth_rate(request, limit=15)
+    raw = (req.identifier or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Введите номер телефона или почту")
+    if "@" in raw:
+        channel = "email"
+        target = normalize_email(raw)
+        if not is_valid_email(target):
+            raise HTTPException(status_code=400, detail="Введите корректную почту")
+    else:
+        channel = "phone"
+        target = normalize_phone(raw)
+        if not is_valid_phone(target):
+            raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
+
+    conn = get_conn()
+    try:
+        if channel == "email":
+            user = conn.execute("SELECT id FROM users WHERE lower(email)=? AND is_dev=0", (target,)).fetchone()
+        else:
+            user = conn.execute("SELECT id FROM users WHERE phone=? AND is_dev=0", (target,)).fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="Аккаунт с такими данными не найден")
+        res = _issue_otp(conn, target, channel, "reset")
+        res["target"] = target
+        return res
+    finally:
+        conn.close()
+
+
+@app.post("/api/auth/forgot/verify-code")
+def forgot_verify_code(req: ForgotVerifyReq, request: Request):
+    _check_auth_rate(request, limit=25)
+    channel = "phone" if req.channel == "phone" else "email"
+    target = normalize_phone(req.target) if channel == "phone" else normalize_email(req.target)
+    conn = get_conn()
+    try:
+        if channel == "email":
+            user = conn.execute("SELECT id FROM users WHERE lower(email)=? AND is_dev=0", (target,)).fetchone()
+        else:
+            user = conn.execute("SELECT id FROM users WHERE phone=? AND is_dev=0", (target,)).fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="Аккаунт не найден")
+        _check_otp(conn, target, channel, "reset", req.code)
+        return {
+            "verified": True,
+            "reset_proof": create_action_token("pwd_reset", {"uid": user["id"]}, 900),
+        }
+    finally:
+        conn.close()
+
+
+@app.post("/api/auth/forgot/reset")
+def forgot_reset_password(req: ForgotResetReq, request: Request):
+    _check_auth_rate(request, limit=15)
+    if len(req.new_password) < 6 or len(req.new_password) > 128:
+        raise HTTPException(status_code=400, detail="Пароль: от 6 до 128 символов")
+    tok = verify_action_token(req.reset_proof, "pwd_reset")
+    if not tok:
+        raise HTTPException(status_code=400, detail="Время сброса пароля истекло. Начните заново")
+    conn = get_conn()
+    try:
+        user = conn.execute("SELECT * FROM users WHERE id=?", (tok["uid"],)).fetchone()
+        if not user:
+            raise HTTPException(status_code=404, detail="Пользователь не найден")
+        conn.execute(
+            "UPDATE users SET password_hash=? WHERE id=?",
+            (hash_password(req.new_password), user["id"]),
+        )
+        conn.commit()
+        token = create_token(user["id"], user["username"])
+        return {"token": token, "user": _user_brief(user, user["id"])}
+    finally:
+        conn.close()
 
 
 @app.get("/api/auth/me")
@@ -687,7 +1170,7 @@ def get_me(user=Depends(get_current_user)):
     conn = get_conn()
     row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
     conn.close()
-    return {"user": _user_brief(row)}
+    return {"user": _user_brief(row, user["id"])}
 
 
 # -------------------- Users, Profiles & Close Friends --------------------
@@ -886,10 +1369,12 @@ async def update_profile(
     )
     new_username = user["username"]
     if username is not None and username.strip():
-        candidate = username.strip().lstrip("@").lower()
-        if not re.match(r"^[a-z0-9_]{3,24}$", candidate):
-            raise HTTPException(status_code=400, detail="Логин: 3–24 латинских символа, цифры или _")
-        new_username = candidate
+        candidate = normalize_username(username)
+        if candidate != user["username"].lower():
+            u_err = username_error(candidate)
+            if u_err:
+                raise HTTPException(status_code=400, detail=u_err)
+            new_username = candidate
 
     ls = (
         privacy_last_seen

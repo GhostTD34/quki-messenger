@@ -85,8 +85,57 @@ def verify_token(token: Optional[str]) -> Optional[dict]:
             return None
         pad = "=" * (-len(b64) % 4)
         payload = json.loads(base64.urlsafe_b64decode(b64 + pad).decode("utf-8"))
+        if payload.get("act") is not None:
+            return None
+        if "uid" not in payload or payload.get("exp", 0) < int(time.time()):
+            return None
+        return payload
+    except Exception:
+        return None
+
+
+def create_action_token(action: str, claims: dict, ttl_seconds: int = 1800) -> str:
+    payload = {
+        **claims,
+        "act": action,
+        "exp": int(time.time()) + ttl_seconds,
+    }
+    raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
+    b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+    sig = hmac.new(SECRET_KEY, b64.encode("ascii"), hashlib.sha256).digest()
+    sig_b64 = base64.urlsafe_b64encode(sig).decode("ascii").rstrip("=")
+    return f"{b64}.{sig_b64}"
+
+
+def verify_action_token(token: Optional[str], expected_action: str) -> Optional[dict]:
+    if not token or "." not in token:
+        return None
+    try:
+        b64, sig_b64 = token.split(".", 1)
+        expected_sig = hmac.new(SECRET_KEY, b64.encode("ascii"), hashlib.sha256).digest()
+        expected_b64 = base64.urlsafe_b64encode(expected_sig).decode("ascii").rstrip("=")
+        if not hmac.compare_digest(sig_b64, expected_b64):
+            return None
+        pad = "=" * (-len(b64) % 4)
+        payload = json.loads(base64.urlsafe_b64decode(b64 + pad).decode("utf-8"))
+        if payload.get("act") != expected_action:
+            return None
         if payload.get("exp", 0) < int(time.time()):
             return None
         return payload
     except Exception:
         return None
+
+
+def generate_otp_code() -> str:
+    return f"{secrets.randbelow(900000) + 100000:06d}"
+
+
+def hash_otp(code: str, target: str, purpose: str) -> str:
+    msg = f"{purpose}:{target}:{code.strip()}".encode("utf-8")
+    return hmac.new(SECRET_KEY, msg, hashlib.sha256).hexdigest()
+
+
+def verify_otp(code: str, target: str, purpose: str, stored_hash: str) -> bool:
+    expected = hash_otp(code, target, purpose)
+    return hmac.compare_digest(expected, stored_hash or "")

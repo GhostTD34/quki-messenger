@@ -54,7 +54,6 @@ import {
 export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
-  const [demoAccounts, setDemoAccounts] = useState<User[]>([]);
 
   const [prefs, setPrefs] = useState<QukiPrefs>(() => getPrefs());
   const [dark, setDark] = useState<boolean>(() => applyPrefsToDom(getPrefs()));
@@ -289,11 +288,6 @@ export default function App() {
     if (bootedRef.current) return;
     bootedRef.current = true;
     (async () => {
-      try {
-        const demo = await api<{ accounts: User[] }>('/api/demo-accounts');
-        setDemoAccounts(demo.accounts || []);
-      } catch {}
-
       if (getToken()) {
         try {
           const me = await api<{ user: User }>('/api/auth/me');
@@ -789,7 +783,6 @@ export default function App() {
     return (
       <>
         <AuthScreen
-          demoAccounts={demoAccounts}
           onAuthenticated={(u) => bootstrapUser(u)}
           onToast={showToast}
         />
