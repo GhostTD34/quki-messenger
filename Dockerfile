@@ -21,9 +21,9 @@ COPY server/ ./server/
 COPY uploads/seed/ ./uploads/seed/
 COPY --from=frontend-builder /app/client/dist ./client/dist
 
-RUN mkdir -p /app/data /app/uploads/avatars /app/uploads/posts /app/uploads/stories /app/uploads/chat \
+RUN mkdir -p /app/data /app/uploads/avatars /app/uploads/posts /app/uploads/stories /app/uploads/chat /app/client/public/assets \
     && adduser --disabled-password --gecos "" quki \
-    && chown -R quki:quki /app/data /app/uploads
+    && chown -R quki:quki /app/data /app/uploads /app/client/public
 
 USER quki
 

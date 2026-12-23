@@ -195,18 +195,21 @@ def _make_avatar(path: Path, c1: tuple, c2: tuple, ring_col: tuple, shape: str):
 def ensure_seed_media(uploads_dir: Path, assets_dir: Path):
     seed_dir = uploads_dir / "seed"
     seed_dir.mkdir(parents=True, exist_ok=True)
-    assets_dir.mkdir(parents=True, exist_ok=True)
 
-    # Create clean cropped PNG logo from quki-logo.jpg if present
+    # Create clean cropped PNG logo from quki-logo.jpg if present (skip when assets_dir is read-only)
     logo_jpg = assets_dir / "quki-logo.jpg"
     logo_png = assets_dir / "quki-logo.png"
     if logo_jpg.exists() and not logo_png.exists():
-        im = Image.open(logo_jpg).convert("RGBA")
-        w, h = im.size
-        # Slight center crop to make the squircle icon pop nicely in small nav/favicons
-        pad = int(min(w, h) * 0.14)
-        cropped = im.crop((pad, pad, w - pad, h - pad)).resize((256, 256), Image.Resampling.LANCZOS)
-        cropped.save(logo_png, "PNG")
+        try:
+            assets_dir.mkdir(parents=True, exist_ok=True)
+            im = Image.open(logo_jpg).convert("RGBA")
+            w, h = im.size
+            # Slight center crop to make the squircle icon pop nicely in small nav/favicons
+            pad = int(min(w, h) * 0.14)
+            cropped = im.crop((pad, pad, w - pad, h - pad)).resize((256, 256), Image.Resampling.LANCZOS)
+            cropped.save(logo_png, "PNG")
+        except OSError:
+            pass
 
     # Avatars
     avatars = [
