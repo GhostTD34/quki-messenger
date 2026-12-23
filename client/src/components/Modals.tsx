@@ -97,6 +97,54 @@ export const ModalShell: React.FC<ModalShellProps> = ({
   );
 };
 
+/* ==================== REUSABLE CONFIRM MODAL ==================== */
+export const ConfirmModal: React.FC<{
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel?: string;
+  cancelLabel?: string;
+  danger?: boolean;
+  onConfirm: () => void;
+  onCancel: () => void;
+}> = ({
+  open,
+  title,
+  description,
+  confirmLabel = 'Подтвердить',
+  cancelLabel = 'Отмена',
+  danger = true,
+  onConfirm,
+  onCancel,
+}) => {
+  if (!open) return null;
+  return (
+    <ModalShell title={title} onClose={onCancel} maxWidth="max-w-[380px]">
+      <p className="text-[13.5px] text-tg-muted leading-relaxed">{description}</p>
+      <div className="flex items-center justify-end gap-2 pt-2">
+        <button
+          type="button"
+          onClick={onCancel}
+          className="h-9 px-4 rounded-xl glass-btn text-[13px] font-medium text-tg-text hover:brightness-105"
+        >
+          {cancelLabel}
+        </button>
+        <button
+          type="button"
+          onClick={onConfirm}
+          className={`h-9 px-4 rounded-xl text-[13px] font-semibold transition ${
+            danger
+              ? 'bg-rose-600 hover:bg-rose-500 text-white'
+              : 'glass-btn-accent hover:brightness-105'
+          }`}
+        >
+          {confirmLabel}
+        </button>
+      </div>
+    </ModalShell>
+  );
+};
+
 /* ==================== QUICK CREATE MENU (+ BUTTON) ==================== */
 export const QuickCreateModal: React.FC<{
   onClose: () => void;
@@ -300,7 +348,7 @@ export const GroupInfoModal: React.FC<{
   onRefreshChats: () => void;
   onToast: (m: string) => void;
 }> = ({ me, chat, onClose, onOpenProfile, onRefreshChats, onToast }) => {
-  const isOwner = chat.type === 'channel' && ['owner', 'admin'].includes(chat.role);
+  const isOwner = chat.type === 'channel' && chat.role === 'owner';
   const isLinked = chat.linked_user_id === me.id;
 
   const toggleLink = async () => {

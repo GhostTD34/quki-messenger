@@ -36,7 +36,6 @@ interface OtpMeta {
 const REG_STEPS: RegisterStep[] = [
   'phone',
   'email',
-  'verify_phone',
   'verify_email',
   'password',
   'profile',
@@ -105,6 +104,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
   const [forgotNewPassConfirm, setForgotNewPassConfirm] = useState('');
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const regAvatarPreviewRef = useRef<string>('');
 
   useEffect(() => {
     if (cooldown <= 0) return;
@@ -114,9 +114,12 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
 
   useEffect(() => {
     return () => {
-      if (regAvatarPreview) URL.revokeObjectURL(regAvatarPreview);
+      if (regAvatarPreviewRef.current) {
+        URL.revokeObjectURL(regAvatarPreviewRef.current);
+        regAvatarPreviewRef.current = '';
+      }
     };
-  }, [regAvatarPreview]);
+  }, []);
 
   // Debounced live username check in registration profile step
   useEffect(() => {
@@ -189,58 +192,37 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
       setError('Файл слишком большой (макс. 10 МБ)');
       return;
     }
-    if (regAvatarPreview) URL.revokeObjectURL(regAvatarPreview);
+    if (regAvatarPreviewRef.current) URL.revokeObjectURL(regAvatarPreviewRef.current);
+    const nextUrl = URL.createObjectURL(file);
+    regAvatarPreviewRef.current = nextUrl;
     setRegAvatarFile(file);
-    setRegAvatarPreview(URL.createObjectURL(file));
+    setRegAvatarPreview(nextUrl);
     setError('');
   };
 
   const clearAvatar = () => {
-    if (regAvatarPreview) URL.revokeObjectURL(regAvatarPreview);
+    if (regAvatarPreviewRef.current) {
+      URL.revokeObjectURL(regAvatarPreviewRef.current);
+      regAvatarPreviewRef.current = '';
+    }
     setRegAvatarFile(null);
     setRegAvatarPreview('');
     if (fileInputRef.current) fileInputRef.current.value = '';
   };
 
-  // -------------------- LOGIN HANDLERS --------------------
-  const handleLoginStart = async (e: React.FormEvent) => {
+  // -------------------- LOGIN HANDLERS (unified password login for all users incl. 123456) --------------------
+  const handleLoginSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (loading) return;
     setError('');
     const raw = loginIdentifier.trim();
-    if (!raw) return setError('Введите номер телефона');
-    setLoading(true);
-    try {
-      const res = await api<{ mode: 'dev' | 'standard'; email?: string; phone?: string }>(
-        '/api/auth/login/start',
-        { method: 'POST', json: { identifier: raw } }
-      );
-      if (res.mode === 'dev') {
-        setLoginEmail(res.email || raw);
-        setLoginPassword('');
-        setShowPass(false);
-        setLoginStep('dev_password');
-      } else {
-        setLoginPhone(res.phone || raw);
-        setLoginStep('email');
-      }
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleDevLogin = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (loading) return;
-    setError('');
+    if (!raw) return setError('Введите телефон, почту или @username');
     if (!loginPassword) return setError('Введите пароль');
     setLoading(true);
     try {
       const res = await api<{ token: string; user: User }>('/api/auth/login', {
         method: 'POST',
-        json: { email: loginEmail, password: loginPassword },
+        json: { identifier: raw, password: loginPassword },
       });
       setToken(res.token);
       onAuthenticated(res.user);
@@ -251,92 +233,17 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
     }
   };
 
-  const sendLoginCode = async (channel: 'email' | 'phone' = loginChannel) => {
-    setError('');
-    if (!loginEmail.trim()) return setError('Введите почту');
-    setLoading(true);
-    try {
-      const res = await api<{
-        channel: 'email' | 'phone';
-        masked_target: string;
-        cooldown: number;
-        dev_mode?: boolean;
-        dev_code?: string;
-      }>('/api/auth/login/email', {
-        method: 'POST',
-        json: { phone: loginPhone, email: loginEmail.trim(), channel },
-      });
-      setLoginOtpMeta({
-        channel: res.channel,
-        maskedTarget: res.masked_target,
-        devMode: res.dev_mode,
-        devCode: res.dev_code,
-      });
-      setCooldown(res.cooldown || 30);
-      setLoginCode('');
-      setLoginStep('code');
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
+  const handleLoginStart = handleLoginSubmit;
+  const handleDevLogin = handleLoginSubmit;
+  const sendLoginCode = async (_channel: 'email' | 'phone' = 'email') => {};
   const handleLoginEmailSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
-    await sendLoginCode(loginChannel);
   };
-
   const handleLoginVerifyCode = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
-    setError('');
-    const digits = loginCode.replace(/\D/g, '');
-    if (digits.length !== 6) return setError('Введите 6-значный код');
-    setLoading(true);
-    try {
-      const res = await api<{ verified: boolean; login_proof: string }>(
-        '/api/auth/login/verify-code',
-        {
-          method: 'POST',
-          json: {
-            phone: loginPhone,
-            email: loginEmail.trim(),
-            channel: loginChannel,
-            code: digits,
-          },
-        }
-      );
-      setLoginProof(res.login_proof);
-      setLoginPassword('');
-      setShowPass(false);
-      setLoginStep('password');
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
   };
-
   const handleLoginComplete = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
-    setError('');
-    if (!loginPassword) return setError('Введите пароль');
-    setLoading(true);
-    try {
-      const res = await api<{ token: string; user: User }>('/api/auth/login/complete', {
-        method: 'POST',
-        json: { login_proof: loginProof, password: loginPassword },
-      });
-      setToken(res.token);
-      onAuthenticated(res.user);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
   };
 
   // -------------------- REGISTER HANDLERS --------------------
@@ -412,9 +319,10 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
         json: { email: regEmail.trim() },
       });
       setRegEmail(res.email);
-      setRegPhoneCode('');
-      setRegStep('verify_phone');
-      await sendRegPhoneCode(regPhone);
+      setRegEmailCode('');
+      setCooldown(0);
+      await sendRegEmailCode(res.email);
+      setRegStep('verify_email');
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -424,30 +332,6 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
 
   const handleRegVerifyPhone = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (loading) return;
-    setError('');
-    const digits = regPhoneCode.replace(/\D/g, '');
-    if (digits.length !== 6) return setError('Введите 6-значный код из SMS');
-    setLoading(true);
-    try {
-      const res = await api<{ verified: boolean; phone: string; phone_proof: string }>(
-        '/api/auth/register/verify-phone-code',
-        { method: 'POST', json: { target: regPhone, code: digits } }
-      );
-      setRegPhoneProof(res.phone_proof);
-      setRegEmailCode('');
-      setCooldown(0);
-      setRegStep('verify_email');
-      try {
-        await sendRegEmailCode(regEmail);
-      } catch (err: any) {
-        setError(err.message);
-      }
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
   };
 
   const handleRegVerifyEmail = async (e: React.FormEvent) => {
@@ -498,7 +382,6 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
       const fd = new FormData();
       fd.append('phone', regPhone);
       fd.append('email', regEmail);
-      fd.append('phone_proof', regPhoneProof);
       fd.append('email_proof', regEmailProof);
       fd.append('password', regPassword);
       fd.append('first_name', fn);
@@ -687,7 +570,10 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
 
   const renderError = () =>
     error ? (
-      <div className="w-full px-3.5 py-2.5 rounded-xl bg-red-500/12 border border-red-500/25 text-red-500 dark:text-red-400 text-[12.5px] leading-snug">
+      <div
+        role="alert"
+        className="w-full px-3.5 py-2.5 rounded-xl bg-red-500/12 border border-red-500/25 text-red-500 dark:text-red-400 text-[12.5px] leading-snug"
+      >
         {error}
       </div>
     ) : null;
@@ -751,29 +637,21 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
 
   const subtitle =
     view === 'login'
-      ? loginStep === 'phone'
-        ? 'Введите номер телефона, чтобы продолжить'
-        : loginStep === 'dev_password'
-          ? 'Введите пароль для входа без кода'
-          : loginStep === 'email'
-            ? 'Укажите почту, привязанную к аккаунту'
-            : loginStep === 'code'
-              ? `Мы отправили 6-значный код на ${loginOtpMeta?.maskedTarget || ''}`
-              : 'Последний шаг — введите ваш пароль'
+      ? 'Войдите по номеру телефона, почте или @username'
       : view === 'register'
         ? regStep === 'phone'
-          ? 'Шаг 1 · укажите номер телефона'
+          ? 'Шаг 1 · укажите номер телефона (без SMS)'
           : regStep === 'email'
-            ? 'Шаг 2 · укажите вашу почту'
+            ? 'Шаг 2 · укажите вашу почту для кода'
             : regStep === 'verify_phone'
-              ? `Шаг 3 · код отправлен на ${regPhoneOtp?.maskedTarget || regPhone}`
+              ? `Код отправлен на ${regPhoneOtp?.maskedTarget || regPhone}`
               : regStep === 'verify_email'
-                ? `Шаг 4 · код отправлен на ${regEmailOtp?.maskedTarget || regEmail}`
+                ? `Шаг 3 · код отправлен на ${regEmailOtp?.maskedTarget || regEmail}`
                 : regStep === 'password'
-                  ? 'Шаг 5 · защитите свой аккаунт'
-                  : 'Шаг 6 · расскажите немного о себе'
+                  ? 'Шаг 4 · защитите свой аккаунт'
+                  : 'Шаг 5 · расскажите немного о себе'
         : forgotStep === 'identify'
-          ? 'Введите номер телефона или почту от аккаунта'
+          ? 'Введите почту, телефон или @username — код придёт на почту'
           : forgotStep === 'code'
             ? `Код отправлен на ${forgotOtpMeta?.maskedTarget || ''}`
             : 'Придумайте новый пароль от 6 символов';
@@ -806,7 +684,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
 
         {/* Registration progress bar */}
         {view === 'register' && (
-          <div className="w-full grid grid-cols-6 gap-1.5 mt-4">
+          <div className="w-full grid grid-cols-5 gap-1.5 mt-4">
             {REG_STEPS.map((s, idx) => (
               <div
                 key={s}
@@ -821,24 +699,47 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
         <div className="w-full mt-5">
           {/* ==================== LOGIN ==================== */}
           {view === 'login' && loginStep === 'phone' && (
-            <form onSubmit={handleLoginStart} noValidate className="space-y-3">
+            <form onSubmit={handleLoginSubmit} noValidate className="space-y-3">
               <div className="relative">
                 <Phone className="w-4 h-4 text-tg-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
-                  placeholder="Номер телефона"
+                  placeholder="Телефон, почта или @username"
+                  aria-label="Телефон, почта или @username"
                   value={loginIdentifier}
                   onChange={(e) => {
                     setLoginIdentifier(e.target.value);
                     if (error) setError('');
                   }}
-                  autoComplete="tel"
+                  autoComplete="username"
                   autoFocus
-                  className="w-full h-11 pl-10 pr-3.5 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
+                  className="w-full h-11 pl-10 pr-3.5 rounded-xl glass-input text-[16px] sm:text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
                 />
               </div>
+              <div className="relative">
+                <input
+                  type={showPass ? 'text' : 'password'}
+                  placeholder="Пароль"
+                  aria-label="Пароль"
+                  value={loginPassword}
+                  onChange={(e) => {
+                    setLoginPassword(e.target.value);
+                    if (error) setError('');
+                  }}
+                  autoComplete="current-password"
+                  className="w-full h-11 pl-3.5 pr-11 rounded-xl glass-input text-[16px] sm:text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPass((v) => !v)}
+                  aria-label={showPass ? 'Скрыть пароль' : 'Показать пароль'}
+                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-tg-subtle hover:text-tg-text transition"
+                >
+                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                </button>
+              </div>
               {renderError()}
-              {renderSubmitBtn('Продолжить')}
+              {renderSubmitBtn('Войти')}
               <div className="text-center pt-1">
                 <button
                   type="button"

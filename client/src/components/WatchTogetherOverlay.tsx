@@ -155,7 +155,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
       className="fixed inset-0 z-[65] bg-[#08080A]/94 flex flex-col text-white"
     >
       {/* Top Bar */}
-      <header className="h-14 px-4 bg-white/[0.04] backdrop-blur-xl border-b border-white/12 flex items-center justify-between shrink-0">
+      <header className="min-h-14 pt-[env(safe-area-inset-top)] px-4 bg-white/[0.04] backdrop-blur-xl border-b border-white/12 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-full bg-tg-accent/20 text-tg-accent flex items-center justify-center shrink-0">
             <Tv className="w-4 h-4" />
@@ -183,7 +183,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
       {/* Main Split: Synced Qukis Stage + Live Chat */}
       <div className="flex-1 min-h-0 flex flex-col md:flex-row overflow-hidden">
         {/* Synced Qukis Player */}
-        <div className="flex-1 min-h-0 relative flex items-center justify-center p-3 sm:p-5 bg-black/40">
+        <div className="flex-1 min-h-0 relative flex flex-col sm:flex-row items-center justify-center gap-3 p-3 sm:p-5 bg-black/40">
           <div className="relative h-full max-h-[520px] md:max-h-[76dvh] aspect-[9/16] rounded-2xl overflow-hidden bg-[#111] border border-white/10 shadow-2xl">
             {clip.media_type === 'video' ? (
               <video
@@ -228,7 +228,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
           </div>
 
           {/* Synced Controls */}
-          <div className="flex md:flex-col gap-2 ml-3">
+          <div className="flex sm:flex-col gap-2">
             <button
               type="button"
               disabled={idx === 0}
@@ -289,7 +289,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
             {messages.slice(-25).map((m) => (
               <div key={m.id} className="text-[13px] leading-snug">
                 <span className="font-semibold text-tg-accent mr-1.5">
-                  {m.sender?.display_name || 'Вы'}
+                  {m.sender_id === me.id ? 'Вы' : m.sender?.display_name || 'Пользователь'}
                 </span>
                 <span className="text-white/90">{m.text || 'Медиа'}</span>
                 <span className="text-[10.5px] text-white/40 ml-1.5">{formatTime(m.created_at)}</span>
@@ -298,12 +298,12 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
             <div ref={chatEndRef} />
           </div>
 
-          <form onSubmit={sendLiveMsg} className="p-2.5 border-t border-white/10 flex items-center gap-2">
+          <form onSubmit={sendLiveMsg} className="p-2.5 pb-[max(10px,env(safe-area-inset-bottom))] border-t border-white/10 flex items-center gap-2">
             <input
               value={msgText}
               onChange={(e) => setMsgText(e.target.value)}
               placeholder="Написать в чат..."
-              className="flex-1 h-9 px-3 rounded-full glass-dark-pill text-[13px] text-white placeholder:text-white/50 focus:outline-none"
+              className="flex-1 h-9 px-3 rounded-full glass-dark-pill text-[16px] sm:text-[13px] text-white placeholder:text-white/50 focus:outline-none"
             />
             <button
               type="submit"

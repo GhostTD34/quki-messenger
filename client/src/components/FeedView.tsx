@@ -222,16 +222,14 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                 Подписаться
               </button>
             )}
-          {(post.author.id !== me.id || post.author.id === me.id) && (
-            <button
-              type="button"
-              onClick={() => setMenuOpen((v) => !v)}
-              aria-label="Действия с публикацией"
-              className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
-            >
-              <MoreHorizontal className="w-5 h-5" />
-            </button>
-          )}
+          <button
+            type="button"
+            onClick={() => setMenuOpen((v) => !v)}
+            aria-label="Действия с публикацией"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+          >
+            <MoreHorizontal className="w-5 h-5" />
+          </button>
 
           {menuOpen && (
               <div className="absolute right-0 top-10 z-40 w-48 glass-popover rounded-2xl py-1 overflow-hidden text-[13px]">

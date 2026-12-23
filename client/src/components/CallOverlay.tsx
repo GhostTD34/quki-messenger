@@ -406,11 +406,12 @@ export const CallOverlay: React.FC<Props> = ({
       const avatarAbs = session.peer.avatar_url?.startsWith('http')
         ? session.peer.avatar_url
         : `${window.location.origin}${session.peer.avatar_url || '/assets/quki-logo.png'}`;
+      const artworkMime = avatarAbs.toLowerCase().endsWith('.png') ? 'image/png' : 'image/jpeg';
       ms.metadata = new MediaMetadata({
         title: session.peer.display_name,
         artist: session.video ? 'Quki · HD Видеозвонок' : 'Quki · HD Звонок',
         album: 'Quki Messenger',
-        artwork: [{ src: avatarAbs, sizes: '256x256', type: 'image/jpeg' }],
+        artwork: [{ src: avatarAbs, sizes: '256x256', type: artworkMime }],
       });
       ms.playbackState = 'playing';
       const keepPlaying = () => {
@@ -420,8 +421,8 @@ export const CallOverlay: React.FC<Props> = ({
         ms.setActionHandler('play', keepPlaying);
         // Do NOT mute or drop call if OS fires a transient pause event on app switch!
         ms.setActionHandler('pause', keepPlaying);
-        ms.setActionHandler('stop', () => endCall(true));
-        (ms as any).setActionHandler?.('hangup', () => endCall(true));
+        ms.setActionHandler('stop', () => endCallRef.current(true));
+        (ms as any).setActionHandler?.('hangup', () => endCallRef.current(true));
         (ms as any).setActionHandler?.('togglemicrophone', () => toggleMic());
       } catch {}
     } catch {}
@@ -858,6 +859,12 @@ export const CallOverlay: React.FC<Props> = ({
     if (decodingFrameRef.current || !latestFrameRef.current || !mountedRef.current) return;
     const url = latestFrameRef.current;
     latestFrameRef.current = null;
+    if (
+      typeof url !== 'string' ||
+      !/^data:image\/(webp|jpeg|png);base64,[A-Za-z0-9+/=]+$/.test(url)
+    ) {
+      return;
+    }
     decodingFrameRef.current = true;
 
     if (!decodeImgRef.current) {
@@ -973,12 +980,24 @@ export const CallOverlay: React.FC<Props> = ({
     }
   };
 
+  const statusRef = useRef(status);
+  const connectedAtRef = useRef<number | null>(null);
+  statusRef.current = status;
+  useEffect(() => {
+    if (status === 'connected' && connectedAtRef.current === null) {
+      connectedAtRef.current = Date.now();
+    }
+  }, [status]);
+
   const endCall = (notifyPeer = true, sound: 'ended' | 'busy' | 'none' = 'ended') => {
     if (notifyPeer) {
       socket.send({ type: 'call:end', target_user_id: session.peer.id });
     }
     if (session.direction === 'outgoing' && onCallLog) {
-      const dur = status === 'connected' ? elapsed : 0;
+      const dur =
+        statusRef.current === 'connected' && connectedAtRef.current
+          ? Math.max(1, Math.round((Date.now() - connectedAtRef.current) / 1000))
+          : 0;
       const mins = Math.floor(dur / 60);
       const secs = String(dur % 60).padStart(2, '0');
       const kindLabel = session.video ? 'Видеозвонок' : 'Аудиозвонок';
@@ -996,6 +1015,8 @@ export const CallOverlay: React.FC<Props> = ({
     cleanup();
     onClose();
   };
+  const endCallRef = useRef(endCall);
+  endCallRef.current = endCall;
 
   const unlockAudio = () => {
     startBgKeepAlive();
@@ -1334,6 +1355,21 @@ export const CallOverlay: React.FC<Props> = ({
       if (ev.from_user_id !== session.peer.id) return;
       const pc = pcRef.current;
 
+      if (ev.type === 'call:answered_elsewhere') {
+        cleanup();
+        onClose();
+        return;
+      }
+      if (session.direction === 'incoming' && !acceptingRef.current) {
+        if (
+          ev.type === 'call:pcm' ||
+          ev.type === 'call:vframe' ||
+          ev.type === 'call:vack' ||
+          ev.type === 'call:vstate'
+        ) {
+          return;
+        }
+      }
       if (ev.type === 'call:pcm' && ev.d) {
         playIncomingPcm(ev.d, ev.sr || TARGET_SR);
       } else if (ev.type === 'call:vframe' && ev.d) {
@@ -1348,11 +1384,13 @@ export const CallOverlay: React.FC<Props> = ({
         }
       } else if (ev.type === 'call:answer' && pc && ev.answer) {
         stopCallLoops();
-        await pc.setRemoteDescription(new RTCSessionDescription(ev.answer));
-        for (const c of pendingIceRef.current) {
-          await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
-        }
-        pendingIceRef.current = [];
+        try {
+          await pc.setRemoteDescription(new RTCSessionDescription(ev.answer));
+          for (const c of pendingIceRef.current) {
+            await pc.addIceCandidate(new RTCIceCandidate(c)).catch(() => {});
+          }
+          pendingIceRef.current = [];
+        } catch {}
         unlockAudio();
         scheduleRelayFallback();
       } else if (ev.type === 'call:reoffer' && pc && ev.offer) {
@@ -1386,10 +1424,10 @@ export const CallOverlay: React.FC<Props> = ({
         }
       } else if (ev.type === 'call:reject') {
         onToast(`${session.peer.display_name} отклонил(а) звонок`);
-        endCall(false, 'busy');
+        endCallRef.current(false, 'busy');
       } else if (ev.type === 'call:end') {
         onToast('Звонок завершён');
-        endCall(false, 'ended');
+        endCallRef.current(false, 'ended');
       }
     });
   }, [session.peer.id]);
@@ -1519,6 +1557,10 @@ export const CallOverlay: React.FC<Props> = ({
         const camStream = await navigator.mediaDevices.getUserMedia({
           video: getVideoConstraints(facingModeRef.current),
         });
+        if (!mountedRef.current) {
+          camStream.getTracks().forEach((t) => t.stop());
+          return;
+        }
         const newTrack = camStream.getVideoTracks()[0];
         if (!newTrack) return;
 
@@ -1528,9 +1570,19 @@ export const CallOverlay: React.FC<Props> = ({
 
         const pc = pcRef.current;
         if (pc) {
-          const videoSender = findVideoSender(pc);
-          if (videoSender) {
-            await videoSender.replaceTrack(newTrack);
+          const videoTr = pc
+            .getTransceivers()
+            .find((t) => t.receiver.track?.kind === 'video' || t.sender.track?.kind === 'video');
+          if (videoTr) {
+            const needsReneg =
+              videoTr.direction !== 'sendrecv' && videoTr.direction !== 'sendonly';
+            if (needsReneg) {
+              videoTr.direction = 'sendrecv';
+            }
+            await videoTr.sender.replaceTrack(newTrack);
+            if (needsReneg) {
+              await renegotiateP2p();
+            }
           } else {
             pc.addTrack(newTrack, targetStream);
             await renegotiateP2p();
@@ -1587,6 +1639,10 @@ export const CallOverlay: React.FC<Props> = ({
       const newCamStream = await navigator.mediaDevices.getUserMedia({
         video: getVideoConstraints(nextFacing),
       });
+      if (!mountedRef.current) {
+        newCamStream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       const newTrack = newCamStream.getVideoTracks()[0];
       if (!newTrack) throw new Error('no video track');
 
@@ -1737,7 +1793,7 @@ export const CallOverlay: React.FC<Props> = ({
         autoPlay
         muted
         playsInline
-        className={`absolute top-[calc(64px+env(safe-area-inset-top))] right-4 sm:top-6 sm:right-6 z-20 w-24 sm:w-36 aspect-[3/4] rounded-2xl object-cover border border-white/25 shadow-2xl bg-black transition-opacity duration-200 ${
+        className={`absolute top-[calc(72px+env(safe-area-inset-top))] right-4 sm:top-20 sm:right-6 z-20 w-24 sm:w-36 aspect-[3/4] rounded-2xl object-cover border border-white/25 shadow-2xl bg-black transition-opacity duration-200 ${
           facingMode === 'user' ? '-scale-x-100' : ''
         } ${status !== 'ringing' && !camOff ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       />

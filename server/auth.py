@@ -8,6 +8,10 @@ import time
 from pathlib import Path
 from typing import Optional
 
+from .otp import load_dotenv
+
+load_dotenv()
+
 _ROOT_DIR = Path(__file__).resolve().parent.parent
 _DATA_DIR = Path(os.environ.get("QUKI_DATA_DIR", str(_ROOT_DIR / "data")))
 
@@ -61,11 +65,14 @@ def dummy_verify_password(password: str) -> None:
     verify_password(password, _DUMMY_HASH)
 
 
-def create_token(user_id: int, username: str) -> str:
+def create_token(user_id: int, username: str, token_version: int = 0) -> str:
+    now = int(time.time())
     payload = {
         "uid": user_id,
         "u": username,
-        "exp": int(time.time()) + TOKEN_TTL_SECONDS,
+        "tv": int(token_version or 0),
+        "iat": now,
+        "exp": now + TOKEN_TTL_SECONDS,
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
@@ -98,6 +105,7 @@ def create_action_token(action: str, claims: dict, ttl_seconds: int = 1800) -> s
     payload = {
         **claims,
         "act": action,
+        "jti": secrets.token_hex(12),
         "exp": int(time.time()) + ttl_seconds,
     }
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")

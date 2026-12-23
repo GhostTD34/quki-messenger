@@ -2,10 +2,11 @@
   "name": "Quki",
   "short_name": "Quki",
   "description": "Чаты как в Telegram, лента и профили как в Instagram",
+  "lang": "ru",
   "start_url": "/",
   "display": "standalone",
-  "background_color": "#0E0E0E",
-  "theme_color": "#0E0E0E",
+  "background_color": "#080A10",
+  "theme_color": "#080A10",
   "icons": [
     {
       "src": "/assets/quki-logo.png",

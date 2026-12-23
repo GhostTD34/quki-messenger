@@ -1,12 +1,37 @@
 const TOKEN_KEY = 'quki_token_v2';
 
 export function getToken(): string {
-  return localStorage.getItem(TOKEN_KEY) || '';
+  try {
+    return localStorage.getItem(TOKEN_KEY) || '';
+  } catch {
+    return '';
+  }
 }
 
 export function setToken(t: string) {
-  if (t) localStorage.setItem(TOKEN_KEY, t);
-  else localStorage.removeItem(TOKEN_KEY);
+  try {
+    if (t) localStorage.setItem(TOKEN_KEY, t);
+    else localStorage.removeItem(TOKEN_KEY);
+  } catch {}
+}
+
+type AuthExpiredHandler = () => void;
+let authExpiredHandler: AuthExpiredHandler | null = null;
+export function setOnAuthExpired(fn: AuthExpiredHandler | null) {
+  authExpiredHandler = fn;
+}
+
+function formatErrorDetail(detail: any, status: number): string {
+  if (!detail) return `Ошибка ${status}`;
+  if (typeof detail === 'string') return detail;
+  if (Array.isArray(detail)) {
+    const msgs = detail
+      .map((item) => (typeof item === 'string' ? item : item?.msg || JSON.stringify(item)))
+      .filter(Boolean);
+    if (msgs.length) return msgs.join('; ');
+  }
+  if (typeof detail === 'object' && detail.msg) return String(detail.msg);
+  return `Ошибка ${status}`;
 }
 
 export async function api<T = any>(path: string, options: RequestInit & { json?: any } = {}): Promise<T> {
@@ -23,7 +48,10 @@ export async function api<T = any>(path: string, options: RequestInit & { json?:
   const res = await fetch(path, { ...options, headers, body });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
-    throw new Error(data.detail || `Ошибка ${res.status}`);
+    if (res.status === 401 && token && !path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/register')) {
+      authExpiredHandler?.();
+    }
+    throw new Error(formatErrorDetail(data.detail, res.status));
   }
   return data as T;
 }
@@ -40,6 +68,15 @@ class SocketHub {
   private lifecycleBound = false;
   private reconnectAttempt = 0;
   private lastPongAt = 0;
+  private hasConnectedOnce = false;
+
+  private emit(ev: any) {
+    this.listeners.forEach((fn) => {
+      try {
+        Promise.resolve(fn(ev)).catch(() => {});
+      } catch {}
+    });
+  }
 
   private startHeartbeat() {
     this.stopHeartbeat();
@@ -50,9 +87,7 @@ class SocketHub {
       }
       // Detect half-open mobile TCP sockets after Wi-Fi -> 4G transitions
       if (this.lastPongAt && Date.now() - this.lastPongAt > 30000) {
-        try {
-          this.ws.close();
-        } catch {}
+        this.connect();
         return;
       }
       this.send({ type: 'ping' });
@@ -62,8 +97,12 @@ class SocketHub {
       const code = `setInterval(() => postMessage('tick'), 12000);`;
       const blob = new Blob([code], { type: 'application/javascript' });
       const workerUrl = URL.createObjectURL(blob);
-      const w = new Worker(workerUrl);
-      URL.revokeObjectURL(workerUrl);
+      let w: Worker;
+      try {
+        w = new Worker(workerUrl);
+      } finally {
+        URL.revokeObjectURL(workerUrl);
+      }
       w.onmessage = tick;
       this.pingWorker = w;
       return;
@@ -133,9 +172,14 @@ class SocketHub {
     this.ws = ws;
     ws.onopen = () => {
       if (this.ws !== ws) return;
+      const isReconnect = this.hasConnectedOnce;
+      this.hasConnectedOnce = true;
       this.reconnectAttempt = 0;
       this.lastPongAt = Date.now();
       this.startHeartbeat();
+      if (isReconnect) {
+        this.emit({ type: 'ws:reconnected' });
+      }
     };
     ws.onmessage = (e) => {
       if (this.ws !== ws) return;
@@ -148,16 +192,16 @@ class SocketHub {
       if (parsed?.type === 'pong') {
         this.lastPongAt = Date.now();
       }
-      this.listeners.forEach((fn) => {
-        try {
-          fn(parsed);
-        } catch {}
-      });
+      this.emit(parsed);
     };
     ws.onclose = (ev) => {
       if (this.ws !== ws) return;
       this.stopHeartbeat();
-      if (ev.code === 4001) return;
+      if (ev.code === 4001) {
+        this.manualClose = true;
+        authExpiredHandler?.();
+        return;
+      }
       if (!this.manualClose && getToken()) {
         if (this.timer) window.clearTimeout(this.timer);
         const delay = Math.min(8000, Math.round(700 * Math.pow(1.6, this.reconnectAttempt)));
@@ -169,6 +213,7 @@ class SocketHub {
 
   disconnect() {
     this.manualClose = true;
+    this.hasConnectedOnce = false;
     if (this.timer) {
       window.clearTimeout(this.timer);
       this.timer = null;

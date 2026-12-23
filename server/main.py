@@ -1,15 +1,19 @@
 import asyncio
 import base64
 import json
+import math
 import mimetypes
 import os
 import re
 import secrets
 import shutil
+import sqlite3
 import time
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from pathlib import Path
 from typing import Dict, List, Optional, Set
+from urllib.parse import urlparse
 
 from fastapi import (
     Depends,
@@ -25,7 +29,7 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse
+from fastapi.responses import FileResponse, PlainTextResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
@@ -41,9 +45,10 @@ from .auth import (
     verify_password,
     verify_token,
 )
-from .db import DATA_DIR, ROOT_DIR, get_conn, init_db
+from .db import DATA_DIR, ROOT_DIR, db_conn, get_conn, init_db
 from .otp import (
     generate_initials_avatar,
+    is_dev_otp_enabled,
     is_valid_email,
     is_valid_phone,
     mask_email,
@@ -59,18 +64,17 @@ from .seed_media import ensure_seed_media
 BUNDLED_UPLOADS_DIR = ROOT_DIR / "uploads"
 UPLOADS_DIR = Path(os.environ.get("QUKI_UPLOADS_DIR", str(BUNDLED_UPLOADS_DIR)))
 SECRET_MEDIA_DIR = DATA_DIR / "secret_media"
-WEB_DIR = ROOT_DIR / "web"
-ASSETS_DIR = WEB_DIR / "assets"
 DIST_DIR = ROOT_DIR / "client" / "dist"
+ASSETS_DIR = ROOT_DIR / "client" / "public" / "assets"
 
 UPLOADS_DIR.mkdir(parents=True, exist_ok=True)
 SECRET_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
-ASSETS_DIR.mkdir(parents=True, exist_ok=True)
 
 ALLOWED_IMAGE_EXTS = {".jpg", ".jpeg", ".png", ".webp", ".gif"}
 ALLOWED_VIDEO_EXTS = {".mp4", ".webm", ".mov", ".m4v"}
 ALLOWED_AUDIO_EXTS = {".webm", ".ogg", ".mp3", ".wav", ".m4a", ".mp4", ".aac"}
 ALLOWED_ALL_EXTS = ALLOWED_IMAGE_EXTS | ALLOWED_VIDEO_EXTS | ALLOWED_AUDIO_EXTS
+MAX_SQLITE_ID = 9_223_372_036_854_775_807
 
 _cors_origins = [
     "http://127.0.0.1:8000",
@@ -79,11 +83,48 @@ _cors_origins = [
     "http://localhost:5173",
 ]
 if os.environ.get("RENDER_EXTERNAL_URL"):
-    _cors_origins.append(os.environ["RENDER_EXTERNAL_URL"].rstrip("/"))
+    _ext_url = os.environ["RENDER_EXTERNAL_URL"].strip().rstrip("/")
+    if _ext_url and _ext_url != "*":
+        _cors_origins.append(_ext_url)
 if os.environ.get("CORS_ORIGINS"):
-    _cors_origins.extend([o.strip().rstrip("/") for o in os.environ["CORS_ORIGINS"].split(",") if o.strip()])
+    _cors_origins.extend(
+        [o.strip().rstrip("/") for o in os.environ["CORS_ORIGINS"].split(",") if o.strip() and o.strip() != "*"]
+    )
+_cors_origins = list(dict.fromkeys(_cors_origins))
 
-app = FastAPI(title="Quki Messenger API", version="3.0.0")
+
+def _cleanup_expired_data():
+    now = int(time.time())
+    expired_story_urls: List[str] = []
+    with db_conn() as conn:
+        rows = conn.execute("SELECT media_url FROM stories WHERE expires_at <= ?", (now,)).fetchall()
+        expired_story_urls = [r["media_url"] for r in rows if r["media_url"]]
+        conn.execute("DELETE FROM stories WHERE expires_at <= ?", (now,))
+        conn.execute("DELETE FROM notes WHERE expires_at <= ?", (now,))
+        conn.execute("DELETE FROM verification_codes WHERE expires_at <= ? OR used = 1", (now - 3600,))
+        conn.execute("DELETE FROM used_action_tokens WHERE expires_at <= ?", (now,))
+        conn.commit()
+    for u in set(expired_story_urls):
+        _remove_local_upload(u)
+
+
+@asynccontextmanager
+async def lifespan(_app: FastAPI):
+    bundled_seed = BUNDLED_UPLOADS_DIR / "seed"
+    target_seed = UPLOADS_DIR / "seed"
+    if bundled_seed.exists() and bundled_seed.resolve() != target_seed.resolve():
+        target_seed.mkdir(parents=True, exist_ok=True)
+        for src in bundled_seed.glob("*"):
+            dst = target_seed / src.name
+            if src.is_file() and not dst.exists():
+                shutil.copy2(src, dst)
+    ensure_seed_media(UPLOADS_DIR, ASSETS_DIR)
+    init_db()
+    _cleanup_expired_data()
+    yield
+
+
+app = FastAPI(title="Quki Messenger API", version="3.1.0", lifespan=lifespan)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -94,10 +135,13 @@ app.add_middleware(
 
 
 @app.middleware("http")
-async def _upload_security_headers(request: Request, call_next):
+async def _security_headers_middleware(request: Request, call_next):
     resp = await call_next(request)
+    resp.headers["X-Content-Type-Options"] = "nosniff"
+    resp.headers["X-Frame-Options"] = "DENY"
+    resp.headers["Referrer-Policy"] = "no-referrer"
     if request.url.path.startswith("/uploads/"):
-        resp.headers["X-Content-Type-Options"] = "nosniff"
+        resp.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return resp
 
 
@@ -113,6 +157,10 @@ def _check_auth_rate(request: Request, limit: int = 20, window_sec: float = 60.0
         route = ""
     key = f"{ip}:{route}" if route else ip
     now = time.monotonic()
+    if len(_AUTH_RATE_BUCKETS) > 1000:
+        stale_keys = [k for k, vals in _AUTH_RATE_BUCKETS.items() if not vals or now - vals[-1] >= window_sec]
+        for k in stale_keys:
+            _AUTH_RATE_BUCKETS.pop(k, None)
     bucket = [t for t in _AUTH_RATE_BUCKETS[key] if now - t < window_sec]
     if len(bucket) >= limit:
         _AUTH_RATE_BUCKETS[key] = bucket
@@ -121,22 +169,84 @@ def _check_auth_rate(request: Request, limit: int = 20, window_sec: float = 60.0
     _AUTH_RATE_BUCKETS[key] = bucket
 
 
+def _assert_db_id(value: int, status_code: int = 404, detail: str = "Не найдено") -> int:
+    if value < 1 or value > MAX_SQLITE_ID:
+        raise HTTPException(status_code=status_code, detail=detail)
+    return value
+
+
+def _escape_like(q: str) -> str:
+    return q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _consume_action_jti(conn: sqlite3.Connection, payload: dict) -> None:
+    jti = payload.get("jti")
+    exp = int(payload.get("exp") or (int(time.time()) + 1800))
+    if not jti or not isinstance(jti, str):
+        return
+    now = int(time.time())
+    conn.execute("DELETE FROM used_action_tokens WHERE expires_at <= ?", (now,))
+    try:
+        conn.execute("INSERT INTO used_action_tokens(jti, expires_at) VALUES (?,?)", (jti, exp))
+    except sqlite3.IntegrityError:
+        raise HTTPException(status_code=400, detail="Код подтверждения уже был использован. Запросите новый")
+
+
 # -------------------- WebSocket Connection Hub --------------------
 class ConnectionHub:
     def __init__(self):
         self.user_sockets: Dict[int, Set[WebSocket]] = {}
+        self.active_calls: Dict[frozenset, dict] = {}
+
+    def _can_see_presence(self, conn: sqlite3.Connection, owner_id: int, viewer_id: int) -> bool:
+        if owner_id == viewer_id:
+            return True
+        row = conn.execute("SELECT privacy_last_seen FROM users WHERE id=?", (owner_id,)).fetchone()
+        if not row:
+            return False
+        ls = _row_get(row, "privacy_last_seen", "everyone") or "everyone"
+        if ls == "everyone":
+            return True
+        if ls == "close_friends":
+            return _is_close_friend(conn, owner_id, viewer_id)
+        return False
+
+    def _online_ids(self) -> List[int]:
+        return [uid for uid, socks in self.user_sockets.items() if socks]
+
+    def _presence_recipients(self, conn: sqlite3.Connection, owner_id: int) -> List[int]:
+        all_online = self._online_ids()
+        row = conn.execute("SELECT privacy_last_seen FROM users WHERE id=?", (owner_id,)).fetchone()
+        ls = (_row_get(row, "privacy_last_seen", "everyone") or "everyone") if row else "nobody"
+        if ls == "everyone":
+            return all_online
+        if ls == "close_friends":
+            cf = set(_close_friend_ids(conn, owner_id))
+            cf.add(owner_id)
+            return [u for u in all_online if u in cf]
+        return [owner_id] if owner_id in all_online else []
+
+    def _visible_online_for(self, conn: sqlite3.Connection, viewer_id: int) -> List[int]:
+        online_ids = self._online_ids()
+        return [u for u in online_ids if self._can_see_presence(conn, u, viewer_id)]
 
     async def connect(self, user_id: int, ws: WebSocket):
         await ws.accept()
         was_online = bool(self.user_sockets.get(user_id))
         self.user_sockets.setdefault(user_id, set()).add(ws)
+        def _prep():
+            with db_conn() as conn:
+                vis = self._visible_online_for(conn, user_id)
+                recips = self._presence_recipients(conn, user_id) if not was_online else []
+                return vis, recips
+        visible_ids, recipients = await asyncio.to_thread(_prep)
         await self._safe_send_raw(
             user_id,
             ws,
-            json.dumps({"type": "presence:init", "online_user_ids": list(self.user_sockets.keys())}, ensure_ascii=False),
+            json.dumps({"type": "presence:init", "online_user_ids": visible_ids}, ensure_ascii=False),
         )
-        if not was_online:
-            await self.broadcast_all({"type": "presence:update", "user_id": user_id, "online": True})
+        if not was_online and recipients:
+            await self.send_to_users(recipients, {"type": "presence:update", "user_id": user_id, "online": True})
 
     async def disconnect(self, user_id: int, ws: WebSocket):
         sockets = self.user_sockets.get(user_id)
@@ -145,14 +255,30 @@ class ConnectionHub:
         if sockets is not None and len(sockets) == 0:
             self.user_sockets.pop(user_id, None)
             now = int(time.time())
-            conn = get_conn()
+            def _mark_offline():
+                with db_conn() as conn:
+                    conn.execute("UPDATE users SET last_seen=? WHERE id=?", (now, user_id))
+                    conn.commit()
+                    return self._presence_recipients(conn, user_id)
+            recipients = await asyncio.to_thread(_mark_offline)
+            # Clear stale call records for user if completely offline
+            stale_keys = [k for k in list(self.active_calls.keys()) if user_id in k]
+            for k in stale_keys:
+                self.active_calls.pop(k, None)
+            if not self.is_online(user_id) and recipients:
+                await self.send_to_users(
+                    recipients,
+                    {"type": "presence:update", "user_id": user_id, "online": False, "last_seen": now},
+                )
+
+    async def disconnect_user(self, user_id: int):
+        socks = list(self.user_sockets.get(user_id, set()))
+        for ws in socks:
             try:
-                conn.execute("UPDATE users SET last_seen=? WHERE id=?", (now, user_id))
-                conn.commit()
-            finally:
-                conn.close()
-            if not self.is_online(user_id):
-                await self.broadcast_all({"type": "presence:update", "user_id": user_id, "online": False, "last_seen": now})
+                await ws.close(code=4001)
+            except Exception:
+                pass
+            await self.disconnect(user_id, ws)
 
     def is_online(self, user_id: int) -> bool:
         return bool(self.user_sockets.get(user_id))
@@ -161,50 +287,41 @@ class ConnectionHub:
         try:
             await asyncio.wait_for(ws.send_text(raw_text), timeout=2.0)
         except Exception:
-            sockets = self.user_sockets.get(user_id)
-            if sockets and ws in sockets:
-                sockets.discard(ws)
+            try:
+                await ws.close()
+            except Exception:
+                pass
+            await self.disconnect(user_id, ws)
 
     async def _safe_send(self, ws: WebSocket, data: dict):
         try:
-            await asyncio.wait_for(ws.send_text(json.dumps(data, ensure_ascii=False)), timeout=2.0)
+            await asyncio.wait_for(ws.send_text(json.dumps(data, ensure_ascii=False, allow_nan=False)), timeout=2.0)
         except Exception:
             pass
 
-    async def send_to_users(self, user_ids: List[int], data: dict):
-        raw_text = json.dumps(data, ensure_ascii=False)
+    async def send_to_users(self, user_ids: List[int], data: dict, exclude_ws: Optional[WebSocket] = None):
+        raw_text = json.dumps(data, ensure_ascii=False, allow_nan=False)
         tasks = []
         for uid in set(user_ids):
             for ws in list(self.user_sockets.get(uid, [])):
+                if exclude_ws is not None and ws is exclude_ws:
+                    continue
                 tasks.append(self._safe_send_raw(uid, ws, raw_text))
         if tasks:
             await asyncio.gather(*tasks, return_exceptions=True)
 
     async def broadcast_all(self, data: dict):
-        await self.send_to_users(list(self.user_sockets.keys()), data)
+        await self.send_to_users(self._online_ids(), data)
 
 
 hub = ConnectionHub()
 
 
-@app.on_event("startup")
-def on_startup():
-    # If using a mounted persistent disk for uploads, copy bundled seed artwork on first boot
-    bundled_seed = BUNDLED_UPLOADS_DIR / "seed"
-    target_seed = UPLOADS_DIR / "seed"
-    if bundled_seed.exists() and bundled_seed.resolve() != target_seed.resolve():
-        target_seed.mkdir(parents=True, exist_ok=True)
-        for src in bundled_seed.glob("*"):
-            dst = target_seed / src.name
-            if src.is_file() and not dst.exists():
-                shutil.copy2(src, dst)
-    ensure_seed_media(UPLOADS_DIR, ASSETS_DIR)
-    init_db()
-
-
 @app.get("/healthz")
 def healthz():
-    return {"status": "ok", "app": "quki"}
+    with db_conn() as conn:
+        conn.execute("SELECT 1").fetchone()
+    return {"status": "ok", "app": "quki", "db": "ok"}
 
 
 # -------------------- Helpers & Auth Security --------------------
@@ -236,7 +353,11 @@ def _user_brief(row, viewer_id: Optional[int] = None, conn=None) -> dict:
     last_seen = _row_get(row, "last_seen", 0) or 0
     online = hub.is_online(uid)
 
-    if viewer_id is not None and viewer_id != uid:
+    if viewer_id is None:
+        if privacy_ls != "everyone":
+            online = False
+            last_seen = 0
+    elif viewer_id != uid:
         can_see = privacy_ls == "everyone"
         if privacy_ls == "close_friends" and conn is not None:
             can_see = _is_close_friend(conn, uid, viewer_id)
@@ -278,6 +399,13 @@ def _create_notification(
         return None
     now = int(time.time())
     cur = conn.cursor()
+    if kind in {"like", "follow"}:
+        dup = cur.execute(
+            "SELECT 1 FROM notifications WHERE user_id=? AND actor_id=? AND kind=? AND entity_id=? AND is_read=0 LIMIT 1",
+            (user_id, actor_id, kind, entity_id),
+        ).fetchone()
+        if dup:
+            return None
     cur.execute(
         "INSERT INTO notifications(user_id, actor_id, kind, entity_id, text, is_read, created_at) VALUES (?,?,?,?,?,0,?)",
         (user_id, actor_id, kind, entity_id, text[:240], now),
@@ -302,11 +430,16 @@ def get_current_user(authorization: Optional[str] = Header(default=None)):
     payload = verify_token(token)
     if not payload:
         raise HTTPException(status_code=401, detail="Недействительный токен")
-    conn = get_conn()
-    user = conn.execute("SELECT * FROM users WHERE id=?", (payload["uid"],)).fetchone()
-    conn.close()
+    with db_conn() as conn:
+        user = conn.execute("SELECT * FROM users WHERE id=?", (payload["uid"],)).fetchone()
     if not user:
         raise HTTPException(status_code=401, detail="Пользователь не найден")
+    if payload.get("u") is not None and payload.get("u") != user["username"]:
+        raise HTTPException(status_code=401, detail="Сессия устарела — войдите заново")
+    if int(payload.get("tv", 0)) != int(_row_get(user, "token_version", 0) or 0):
+        raise HTTPException(status_code=401, detail="Сессия отозвана — войдите заново")
+    if "iat" in payload and int(payload["iat"]) < int(user["created_at"]):
+        raise HTTPException(status_code=401, detail="Сессия недействительна — войдите заново")
     return dict(user)
 
 
@@ -349,13 +482,51 @@ def _process_uploaded_image(content: bytes, subdir: str) -> bytes:
     return buf.getvalue()
 
 
-def _remove_local_upload(url: str) -> None:
-    if not url or not url.startswith("/uploads/") or url.startswith("/uploads/seed/"):
+def _remove_local_upload(url: str, conn: Optional[sqlite3.Connection] = None) -> None:
+    if not url:
+        return
+    if url.startswith("secret://"):
+        try:
+            fname = url[len("secret://"):]
+            secret_root = SECRET_MEDIA_DIR.resolve()
+            target = (SECRET_MEDIA_DIR / fname).resolve()
+            if target.is_relative_to(secret_root) and target.is_file():
+                target.unlink(missing_ok=True)
+        except Exception:
+            pass
+        return
+    if not url.startswith("/uploads/") or url.startswith("/uploads/seed/"):
         return
     try:
+        # Reference check: never unlink a media file still used by another message/post/story/avatar
+        def _is_still_referenced(c: sqlite3.Connection) -> bool:
+            if c.execute("SELECT 1 FROM messages WHERE is_deleted=0 AND media_url=? LIMIT 1", (url,)).fetchone():
+                return True
+            if c.execute(
+                "SELECT 1 FROM posts WHERE media_url=? OR media_items LIKE ? LIMIT 1",
+                (url, f"%{_escape_like(url)}%"),
+            ).fetchone():
+                return True
+            if c.execute("SELECT 1 FROM stories WHERE media_url=? LIMIT 1", (url,)).fetchone():
+                return True
+            if c.execute("SELECT 1 FROM users WHERE avatar_url=? LIMIT 1", (url,)).fetchone():
+                return True
+            if c.execute("SELECT 1 FROM chats WHERE avatar_url=? LIMIT 1", (url,)).fetchone():
+                return True
+            return False
+
+        if conn is not None:
+            if _is_still_referenced(conn):
+                return
+        else:
+            with db_conn() as check_conn:
+                if _is_still_referenced(check_conn):
+                    return
+
         rel = url[len("/uploads/"):]
+        uploads_root = UPLOADS_DIR.resolve()
         target = (UPLOADS_DIR / rel).resolve()
-        if str(target).startswith(str(UPLOADS_DIR.resolve())) and target.is_file():
+        if target.is_relative_to(uploads_root) and target.is_file():
             target.unlink(missing_ok=True)
     except Exception:
         pass
@@ -365,7 +536,38 @@ def _close_friend_ids(conn, owner_id: int) -> List[int]:
     return [r["friend_id"] for r in conn.execute("SELECT friend_id FROM close_friends WHERE user_id=?", (owner_id,)).fetchall()]
 
 
-async def _save_upload(upload: UploadFile, subdir: str, private_secret: bool = False) -> tuple[str, str]:
+def _has_valid_media_magic(content: bytes, ext: str, mtype: str) -> bool:
+    if mtype == "image" and ext == ".gif":
+        return content[:6] in {b"GIF87a", b"GIF89a"}
+    if ext in {".mp4", ".mov", ".m4v", ".m4a"}:
+        return len(content) >= 12 and (content[4:8] == b"ftyp" or b"moov" in content[:64] or b"mdat" in content[:64])
+    if ext == ".webm":
+        return content[:4] == b"\x1a\x45\xdf\xa3"
+    if ext == ".ogg":
+        return content[:4] == b"OggS"
+    if ext == ".wav":
+        return len(content) >= 12 and content[:4] == b"RIFF" and content[8:12] == b"WAVE"
+    if ext == ".mp3":
+        return content[:3] == b"ID3" or (len(content) >= 2 and content[0] == 0xFF and (content[1] & 0xE0) == 0xE0)
+    if ext == ".aac":
+        return len(content) >= 2 and (content[0] == 0xFF and (content[1] & 0xF0) == 0xF0 or content[4:8] == b"ftyp")
+    return True
+
+
+def _verify_gif_pillow(content: bytes) -> None:
+    import io
+    from PIL import Image
+    Image.MAX_IMAGE_PIXELS = 16_000_000
+    im = Image.open(io.BytesIO(content))
+    im.verify()
+
+
+async def _save_upload(
+    upload: UploadFile,
+    subdir: str,
+    private_secret: bool = False,
+    allowed_types: Optional[Set[str]] = None,
+) -> tuple[str, str]:
     orig = upload.filename or "file"
     ext = Path(orig).suffix.lower()
     ctype = (upload.content_type or "").lower()
@@ -411,25 +613,37 @@ async def _save_upload(upload: UploadFile, subdir: str, private_secret: bool = F
     else:
         mtype = "image"
 
-    # Verify, strip EXIF/GPS, and optimize ALL raster image uploads in a worker thread
+    if allowed_types is not None and mtype not in allowed_types:
+        raise HTTPException(status_code=400, detail="Недопустимый тип медиафайла для этого раздела")
+
     if mtype == "image" and ext in {".jpg", ".jpeg", ".png", ".webp"}:
         try:
             content = await asyncio.to_thread(_process_uploaded_image, content, subdir)
             ext = ".jpg"
         except Exception:
             raise HTTPException(status_code=400, detail="Повреждённое или недопустимое изображение")
+    elif mtype == "image" and ext == ".gif":
+        if not _has_valid_media_magic(content, ext, mtype):
+            raise HTTPException(status_code=400, detail="Недопустимый GIF-файл")
+        try:
+            await asyncio.to_thread(_verify_gif_pillow, content)
+        except Exception:
+            raise HTTPException(status_code=400, detail="Повреждённый GIF-файл")
+    else:
+        if not _has_valid_media_magic(content, ext, mtype):
+            raise HTTPException(status_code=400, detail="Повреждённый или подменённый медиафайл")
 
     safe_name = f"{int(time.time())}_{secrets.token_hex(6)}{ext}"
     if private_secret:
         SECRET_MEDIA_DIR.mkdir(parents=True, exist_ok=True)
         dest = SECRET_MEDIA_DIR / safe_name
-        dest.write_bytes(content)
+        await asyncio.to_thread(dest.write_bytes, content)
         return f"secret://{safe_name}", mtype
 
     target_dir = UPLOADS_DIR / subdir
     target_dir.mkdir(parents=True, exist_ok=True)
     dest = target_dir / safe_name
-    dest.write_bytes(content)
+    await asyncio.to_thread(dest.write_bytes, content)
     return f"/uploads/{subdir}/{safe_name}", mtype
 
 
@@ -457,7 +671,7 @@ def _enrich_post(conn, row, viewer_id: int) -> dict:
     return {
         "id": pid,
         "user_id": row["user_id"],
-        "author": _user_brief(author) if author else None,
+        "author": _user_brief(author, viewer_id, conn) if author else None,
         "author_following": following,
         "media_url": row["media_url"],
         "media_type": row["media_type"] or "image",
@@ -513,15 +727,35 @@ def _enrich_message(conn, row, viewer_id: int) -> dict:
 
     story_preview = None
     if row["story_id"] and not row["is_deleted"]:
+        now_ts = int(time.time())
         srow = conn.execute(
-            "SELECT s.id, s.media_url, s.media_type, s.caption, u.username, u.display_name, u.avatar_url FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?",
+            "SELECT s.id, s.user_id, s.media_url, s.media_type, s.caption, s.close_friends_only, s.expires_at, u.username, u.display_name, u.avatar_url FROM stories s JOIN users u ON u.id=s.user_id WHERE s.id=?",
             (row["story_id"],),
         ).fetchone()
-        if srow:
-            story_preview = dict(srow)
+        if srow and int(srow["expires_at"]) > now_ts and not _is_blocked(conn, srow["user_id"], viewer_id):
+            can_view_story = (
+                not bool(srow["close_friends_only"])
+                or viewer_id == srow["user_id"]
+                or _is_close_friend(conn, srow["user_id"], viewer_id)
+            )
+            if can_view_story:
+                story_preview = {
+                    "id": srow["id"],
+                    "media_url": srow["media_url"],
+                    "media_type": srow["media_type"],
+                    "caption": srow["caption"],
+                    "username": srow["username"],
+                    "display_name": srow["display_name"],
+                    "avatar_url": srow["avatar_url"],
+                }
 
     other_read = conn.execute(
-        "SELECT 1 FROM chat_members WHERE chat_id=? AND user_id!=? AND last_read_msg_id>=?",
+        """
+        SELECT 1 FROM chat_members cm
+        JOIN users u ON u.id = cm.user_id
+        WHERE cm.chat_id=? AND cm.user_id!=? AND cm.last_read_msg_id>=?
+          AND COALESCE(u.privacy_read_receipts, 1) = 1
+        """,
         (row["chat_id"], row["sender_id"], mid),
     ).fetchone() is not None
 
@@ -537,7 +771,7 @@ def _enrich_message(conn, row, viewer_id: int) -> dict:
         "id": mid,
         "chat_id": row["chat_id"],
         "sender_id": row["sender_id"],
-        "sender": _user_brief(sender) if sender else None,
+        "sender": _user_brief(sender, viewer_id, conn) if sender else None,
         "kind": "text" if is_deleted else row["kind"],
         "text": "" if is_deleted else (row["text"] or ""),
         "media_url": media_url,
@@ -652,18 +886,41 @@ def _issue_otp(conn, target: str, channel: str, purpose: str) -> dict:
             status_code=429,
             detail=f"Подождите {wait} сек. перед повторной отправкой кода",
         )
+    hour_count = conn.execute(
+        "SELECT COUNT(*) FROM verification_codes WHERE target=? AND channel=? AND created_at > ?",
+        (target, channel, now - 3600),
+    ).fetchone()[0]
+    if hour_count >= 10:
+        raise HTTPException(
+            status_code=429,
+            detail="Превышен лимит отправки кодов за час. Попробуйте позже",
+        )
     conn.execute(
         "UPDATE verification_codes SET used=1 WHERE target=? AND channel=? AND purpose=? AND used=0",
         (target, channel, purpose),
     )
     code = generate_otp_code()
     code_hash = hash_otp(code, target, purpose)
-    conn.execute(
+    cur = conn.cursor()
+    cur.execute(
         "INSERT INTO verification_codes(target, channel, purpose, code_hash, attempts, expires_at, used, created_at) VALUES (?,?,?,?,0,?,0,?)",
         (target, channel, purpose, code_hash, now + 600, now),
     )
+    vc_id = cur.lastrowid
     conn.commit()
     mode, delivered = send_otp(channel, target, code, purpose)
+    if not delivered and mode != "dev":
+        conn.execute("DELETE FROM verification_codes WHERE id=?", (vc_id,))
+        conn.commit()
+        if mode == "unconfigured":
+            raise HTTPException(
+                status_code=503,
+                detail="Отправка писем ещё не настроена. Задайте SMTP, Resend или Brevo в файле .env (см. .env.example)",
+            )
+        raise HTTPException(
+            status_code=503,
+            detail="Не удалось отправить письмо с кодом. Попробуйте позже или проверьте настройки почты",
+        )
     res = {
         "sent": True,
         "channel": channel,
@@ -673,7 +930,7 @@ def _issue_otp(conn, target: str, channel: str, purpose: str) -> dict:
         "cooldown": 30,
         "dev_mode": not delivered,
     }
-    if not delivered:
+    if not delivered and mode == "dev" and is_dev_otp_enabled():
         res["dev_code"] = code
     return res
 
@@ -737,6 +994,12 @@ class LoginCompleteReq(BaseModel):
     password: str
 
 
+class LoginReq(BaseModel):
+    identifier: Optional[str] = None
+    email: Optional[str] = None
+    password: str
+
+
 class DevLoginReq(BaseModel):
     email: str
     password: str
@@ -748,7 +1011,7 @@ class ForgotSendReq(BaseModel):
 
 class ForgotVerifyReq(BaseModel):
     target: str
-    channel: str
+    channel: str = "email"
     code: str
 
 
@@ -763,18 +1026,16 @@ def get_demo_accounts():
 
 
 @app.get("/api/auth/check-username")
-def check_username(username: str = Query(default="")):
+def check_username(request: Request, username: str = Query(default="")):
+    _check_auth_rate(request, limit=60)
     clean = normalize_username(username)
     err = username_error(clean)
     if err:
         return {"username": clean, "valid": False, "available": False, "reason": err}
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         taken = conn.execute(
             "SELECT 1 FROM users WHERE lower(username)=?", (clean,)
         ).fetchone() is not None
-    finally:
-        conn.close()
     return {
         "username": clean,
         "valid": True,
@@ -789,12 +1050,9 @@ def register_check_phone(req: PhoneReq, request: Request):
     phone = normalize_phone(req.phone)
     if not is_valid_phone(phone):
         raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         if conn.execute("SELECT 1 FROM users WHERE phone=?", (phone,)).fetchone():
             raise HTTPException(status_code=409, detail="Этот номер уже зарегистрирован")
-    finally:
-        conn.close()
     return {"ok": True, "phone": phone}
 
 
@@ -804,12 +1062,9 @@ def register_check_email(req: EmailReq, request: Request):
     email = normalize_email(req.email)
     if not is_valid_email(email):
         raise HTTPException(status_code=400, detail="Введите корректную почту")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         if conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (email,)).fetchone():
             raise HTTPException(status_code=409, detail="Эта почта уже зарегистрирована")
-    finally:
-        conn.close()
     return {"ok": True, "email": email}
 
 
@@ -819,13 +1074,10 @@ def register_send_phone_code(req: PhoneReq, request: Request):
     phone = normalize_phone(req.phone)
     if not is_valid_phone(phone):
         raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         if conn.execute("SELECT 1 FROM users WHERE phone=?", (phone,)).fetchone():
             raise HTTPException(status_code=409, detail="Этот номер уже зарегистрирован")
         return _issue_otp(conn, phone, "phone", "register")
-    finally:
-        conn.close()
 
 
 @app.post("/api/auth/register/verify-phone-code")
@@ -834,11 +1086,8 @@ def register_verify_phone_code(req: VerifyCodeReq, request: Request):
     phone = normalize_phone(req.target)
     if not is_valid_phone(phone):
         raise HTTPException(status_code=400, detail="Некорректный номер телефона")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         _check_otp(conn, phone, "phone", "register", req.code)
-    finally:
-        conn.close()
     return {
         "verified": True,
         "phone": phone,
@@ -852,13 +1101,10 @@ def register_send_email_code(req: EmailReq, request: Request):
     email = normalize_email(req.email)
     if not is_valid_email(email):
         raise HTTPException(status_code=400, detail="Введите корректную почту")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         if conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (email,)).fetchone():
             raise HTTPException(status_code=409, detail="Эта почта уже зарегистрирована")
         return _issue_otp(conn, email, "email", "register")
-    finally:
-        conn.close()
 
 
 @app.post("/api/auth/register/verify-email-code")
@@ -867,11 +1113,8 @@ def register_verify_email_code(req: VerifyCodeReq, request: Request):
     email = normalize_email(req.target)
     if not is_valid_email(email):
         raise HTTPException(status_code=400, detail="Некорректная почта")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         _check_otp(conn, email, "email", "register", req.code)
-    finally:
-        conn.close()
     return {
         "verified": True,
         "email": email,
@@ -882,9 +1125,9 @@ def register_verify_email_code(req: VerifyCodeReq, request: Request):
 @app.post("/api/auth/register")
 async def register(
     request: Request,
-    phone: str = Form(...),
+    phone: str = Form(default=""),
     email: str = Form(...),
-    phone_proof: str = Form(...),
+    phone_proof: str = Form(default=""),
     email_proof: str = Form(...),
     password: str = Form(...),
     first_name: str = Form(...),
@@ -894,19 +1137,25 @@ async def register(
     avatar: Optional[UploadFile] = File(default=None),
 ):
     _check_auth_rate(request, limit=20)
-    norm_phone = normalize_phone(phone)
+    norm_phone = normalize_phone(phone) if phone.strip() else ""
     norm_email = normalize_email(email)
     norm_username = normalize_username(username)
 
-    phone_tok = verify_action_token(phone_proof, "reg_phone")
-    if not phone_tok or phone_tok.get("phone") != norm_phone:
-        raise HTTPException(status_code=400, detail="Подтвердите номер телефона заново")
+    if norm_phone and not is_valid_phone(norm_phone):
+        raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
+
+    phone_verified = 0
+    if phone_proof.strip():
+        phone_tok = verify_action_token(phone_proof, "reg_phone")
+        if phone_tok and phone_tok.get("phone") == norm_phone:
+            phone_verified = 1
+
     email_tok = verify_action_token(email_proof, "reg_email")
     if not email_tok or email_tok.get("email") != norm_email:
         raise HTTPException(status_code=400, detail="Подтвердите почту заново")
 
-    if len(password) < 6 or len(password) > 128:
-        raise HTTPException(status_code=400, detail="Пароль: от 6 до 128 символов")
+    if len(password) < 6 or len(password) > 128 or not password.strip():
+        raise HTTPException(status_code=400, detail="Пароль: от 6 до 128 символов (не из одних пробелов)")
 
     u_err = username_error(norm_username)
     if u_err:
@@ -919,56 +1168,77 @@ async def register(
     display_name = f"{fn} {ln}".strip()[:50]
     clean_bio = bio.strip()[:240]
 
-    avatar_url = ""
-    if avatar and avatar.filename:
-        avatar_url, _ = await _save_upload(avatar, "avatars")
-    else:
-        avatar_url = generate_initials_avatar(fn, ln, norm_username, UPLOADS_DIR)
-
-    conn = get_conn()
-    try:
-        if conn.execute("SELECT 1 FROM users WHERE phone=?", (norm_phone,)).fetchone():
+    # Check uniqueness BEFORE writing any avatar files to disk (prevents orphan files on 409)
+    with db_conn() as conn:
+        if norm_phone and conn.execute("SELECT 1 FROM users WHERE phone=?", (norm_phone,)).fetchone():
             raise HTTPException(status_code=409, detail="Этот номер уже зарегистрирован")
         if conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (norm_email,)).fetchone():
             raise HTTPException(status_code=409, detail="Эта почта уже зарегистрирована")
         if conn.execute("SELECT 1 FROM users WHERE lower(username)=?", (norm_username,)).fetchone():
             raise HTTPException(status_code=409, detail="Этот юзернейм уже занят")
 
-        now = int(time.time())
-        cur = conn.cursor()
-        cur.execute(
-            """
-            INSERT INTO users(
-                username, display_name, first_name, last_name,
-                phone, email, phone_verified, email_verified, is_dev,
-                password_hash, bio, avatar_url, is_verified, theme_accent, last_seen, created_at
-            ) VALUES (?,?,?,?,?,?,1,1,0,?,?,?,0,'blue',?,?)
-            """,
-            (
-                norm_username,
-                display_name,
-                fn,
-                ln,
-                norm_phone,
-                norm_email,
-                hash_password(password),
-                clean_bio,
-                avatar_url,
-                now,
-                now,
-            ),
-        )
-        uid = cur.lastrowid
+    avatar_url = ""
+    if avatar and avatar.filename:
+        avatar_url, _ = await _save_upload(avatar, "avatars", allowed_types={"image"})
+    else:
+        avatar_url = await asyncio.to_thread(generate_initials_avatar, fn, ln, norm_username, UPLOADS_DIR)
 
-        for crow in cur.execute("SELECT id FROM chats WHERE type='channel' AND title='Quki Updates'").fetchall():
-            cur.execute("INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)", (crow["id"], uid, now))
+    pw_hash = await asyncio.to_thread(hash_password, password)
 
-        conn.commit()
-        user = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-        token = create_token(uid, norm_username)
-        return {"token": token, "user": _user_brief(user, uid)}
-    finally:
-        conn.close()
+    try:
+        with db_conn() as conn:
+            _consume_action_jti(conn, email_tok)
+            if norm_phone and conn.execute("SELECT 1 FROM users WHERE phone=?", (norm_phone,)).fetchone():
+                raise HTTPException(status_code=409, detail="Этот номер уже зарегистрирован")
+            if conn.execute("SELECT 1 FROM users WHERE lower(email)=?", (norm_email,)).fetchone():
+                raise HTTPException(status_code=409, detail="Эта почта уже зарегистрирована")
+            if conn.execute("SELECT 1 FROM users WHERE lower(username)=?", (norm_username,)).fetchone():
+                raise HTTPException(status_code=409, detail="Этот юзернейм уже занят")
+
+            now = int(time.time())
+            cur = conn.cursor()
+            cur.execute(
+                """
+                INSERT INTO users(
+                    username, display_name, first_name, last_name,
+                    phone, email, phone_verified, email_verified, is_dev, token_version,
+                    password_hash, bio, avatar_url, is_verified, theme_accent, last_seen, created_at
+                ) VALUES (?,?,?,?,?,?,?,1,0,0,?,?,?,0,'blue',?,?)
+                """,
+                (
+                    norm_username,
+                    display_name,
+                    fn,
+                    ln,
+                    norm_phone,
+                    norm_email,
+                    phone_verified,
+                    pw_hash,
+                    clean_bio,
+                    avatar_url,
+                    now,
+                    now,
+                ),
+            )
+            uid = cur.lastrowid
+
+            for crow in cur.execute("SELECT id FROM chats WHERE type='channel' AND title='Quki Updates'").fetchall():
+                max_mid = cur.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id=?", (crow["id"],)).fetchone()[0]
+                cur.execute(
+                    "INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, last_read_msg_id, joined_at) VALUES (?,?,'member',?,?)",
+                    (crow["id"], uid, max_mid, now),
+                )
+
+            conn.commit()
+            user = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+            token = create_token(uid, norm_username, 0)
+            return {"token": token, "user": _user_brief(user, uid, conn)}
+    except HTTPException:
+        _remove_local_upload(avatar_url)
+        raise
+    except sqlite3.IntegrityError:
+        _remove_local_upload(avatar_url)
+        raise HTTPException(status_code=409, detail="Пользователь с такими данными уже существует")
 
 
 @app.post("/api/auth/login/start")
@@ -976,27 +1246,8 @@ def login_start(req: LoginStartReq, request: Request):
     _check_auth_rate(request, limit=30)
     raw = (req.identifier or "").strip()
     if not raw:
-        raise HTTPException(status_code=400, detail="Введите номер телефона")
-
-    conn = get_conn()
-    try:
-        # Developer shortcut account (email: 123456)
-        dev_user = conn.execute(
-            "SELECT id, email FROM users WHERE is_dev=1 AND lower(email)=?",
-            (raw.lower(),),
-        ).fetchone()
-        if dev_user:
-            return {"mode": "dev", "email": dev_user["email"]}
-
-        phone = normalize_phone(raw)
-        if not is_valid_phone(phone):
-            raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
-        user = conn.execute("SELECT id FROM users WHERE phone=?", (phone,)).fetchone()
-        if not user:
-            raise HTTPException(status_code=404, detail="Аккаунт с таким номером не найден")
-        return {"mode": "standard", "phone": phone}
-    finally:
-        conn.close()
+        raise HTTPException(status_code=400, detail="Введите телефон, почту или @username")
+    return {"mode": "password", "identifier": raw}
 
 
 @app.post("/api/auth/login/email")
@@ -1004,24 +1255,18 @@ def login_email_step(req: LoginEmailReq, request: Request):
     _check_auth_rate(request, limit=20)
     phone = normalize_phone(req.phone)
     email = normalize_email(req.email)
-    channel = "phone" if req.channel == "phone" else "email"
     if not is_valid_phone(phone):
         raise HTTPException(status_code=400, detail="Некорректный номер телефона")
     if not is_valid_email(email):
         raise HTTPException(status_code=400, detail="Введите корректную почту")
-
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         user = conn.execute(
             "SELECT * FROM users WHERE phone=? AND lower(email)=?",
             (phone, email),
         ).fetchone()
         if not user:
             raise HTTPException(status_code=401, detail="Номер телефона и почта не совпадают")
-        target = user["phone"] if channel == "phone" else user["email"]
-        return _issue_otp(conn, target, channel, "login")
-    finally:
-        conn.close()
+        return _issue_otp(conn, user["email"], "email", "login")
 
 
 @app.post("/api/auth/login/verify-code")
@@ -1029,23 +1274,18 @@ def login_verify_code(req: LoginVerifyReq, request: Request):
     _check_auth_rate(request, limit=25)
     phone = normalize_phone(req.phone)
     email = normalize_email(req.email)
-    channel = "phone" if req.channel == "phone" else "email"
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         user = conn.execute(
             "SELECT * FROM users WHERE phone=? AND lower(email)=?",
             (phone, email),
         ).fetchone()
         if not user:
             raise HTTPException(status_code=401, detail="Сессия входа недействительна")
-        target = user["phone"] if channel == "phone" else user["email"]
-        _check_otp(conn, target, channel, "login", req.code)
+        _check_otp(conn, user["email"], "email", "login", req.code)
         return {
             "verified": True,
             "login_proof": create_action_token("login_2fa", {"uid": user["id"]}, 900),
         }
-    finally:
-        conn.close()
 
 
 @app.post("/api/auth/login/complete")
@@ -1054,37 +1294,62 @@ def login_complete(req: LoginCompleteReq, request: Request):
     tok = verify_action_token(req.login_proof, "login_2fa")
     if not tok:
         raise HTTPException(status_code=400, detail="Время подтверждения истекло. Войдите заново")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         user = conn.execute("SELECT * FROM users WHERE id=?", (tok["uid"],)).fetchone()
-    finally:
-        conn.close()
-    if not user or not verify_password(req.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Неверный пароль")
-    token = create_token(user["id"], user["username"])
-    return {"token": token, "user": _user_brief(user, user["id"])}
+        if not user or not verify_password(req.password, user["password_hash"]):
+            raise HTTPException(status_code=401, detail="Неверный пароль")
+        token = create_token(user["id"], user["username"], int(_row_get(user, "token_version", 0) or 0))
+        return {"token": token, "user": _user_brief(user, user["id"], conn)}
 
 
 @app.post("/api/auth/login")
-def login_dev_only(req: DevLoginReq, request: Request):
-    """Direct password login is allowed ONLY for the developer account (is_dev=1)."""
+async def login_password(req: LoginReq, request: Request):
+    """Unified password login (accepts phone, email, @username, or dev account 123456)."""
     _check_auth_rate(request, limit=20)
-    ident = (req.email or "").strip().lower()
-    conn = get_conn()
-    try:
-        user = conn.execute(
-            "SELECT * FROM users WHERE is_dev=1 AND lower(email)=?",
-            (ident,),
-        ).fetchone()
-    finally:
-        conn.close()
+    raw = (req.identifier or req.email or "").strip()
+    if not raw or not req.password:
+        raise HTTPException(status_code=400, detail="Введите логин и пароль")
+    low = raw.lower()
+
+    with db_conn() as conn:
+        # 1. Dev shortcut account (123456)
+        user = conn.execute("SELECT * FROM users WHERE is_dev=1 AND lower(email)=?", (low,)).fetchone()
+        # 2. Email
+        if not user and "@" in raw and not raw.startswith("@"):
+            user = conn.execute("SELECT * FROM users WHERE lower(email)=?", (normalize_email(raw),)).fetchone()
+        # 3. Username
+        if not user:
+            uname = normalize_username(raw)
+            if uname:
+                user = conn.execute("SELECT * FROM users WHERE lower(username)=?", (uname,)).fetchone()
+        # 4. Phone
+        if not user:
+            phone = normalize_phone(raw)
+            if is_valid_phone(phone):
+                user = conn.execute("SELECT * FROM users WHERE phone=?", (phone,)).fetchone()
+
     if not user:
-        dummy_verify_password(req.password)
-        raise HTTPException(status_code=403, detail="Вход выполняется по номеру, почте и коду подтверждения")
-    if not verify_password(req.password, user["password_hash"]):
-        raise HTTPException(status_code=401, detail="Неверный пароль")
-    token = create_token(user["id"], user["username"])
-    return {"token": token, "user": _user_brief(user, user["id"])}
+        await asyncio.to_thread(dummy_verify_password, req.password)
+        raise HTTPException(status_code=401, detail="Неверный логин или пароль")
+    ok = await asyncio.to_thread(verify_password, req.password, user["password_hash"])
+    if not ok:
+        raise HTTPException(status_code=401, detail="Неверный логин или пароль")
+    tv = int(_row_get(user, "token_version", 0) or 0)
+    token = create_token(user["id"], user["username"], tv)
+    with db_conn() as conn:
+        return {"token": token, "user": _user_brief(user, user["id"], conn)}
+
+
+@app.post("/api/auth/logout-all")
+async def logout_all_sessions(user=Depends(get_current_user)):
+    with db_conn() as conn:
+        conn.execute(
+            "UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id=?",
+            (user["id"],),
+        )
+        conn.commit()
+    await hub.disconnect_user(user["id"])
+    return {"ok": True}
 
 
 @app.post("/api/auth/forgot/send-code")
@@ -1092,211 +1357,207 @@ def forgot_send_code(req: ForgotSendReq, request: Request):
     _check_auth_rate(request, limit=15)
     raw = (req.identifier or "").strip()
     if not raw:
-        raise HTTPException(status_code=400, detail="Введите номер телефона или почту")
-    if "@" in raw:
-        channel = "email"
-        target = normalize_email(raw)
-        if not is_valid_email(target):
-            raise HTTPException(status_code=400, detail="Введите корректную почту")
-    else:
-        channel = "phone"
-        target = normalize_phone(raw)
-        if not is_valid_phone(target):
-            raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
+        raise HTTPException(status_code=400, detail="Введите почту, телефон или @username")
 
-    conn = get_conn()
-    try:
-        if channel == "email":
-            user = conn.execute("SELECT id FROM users WHERE lower(email)=? AND is_dev=0", (target,)).fetchone()
+    with db_conn() as conn:
+        user = None
+        if "@" in raw and not raw.startswith("@"):
+            email = normalize_email(raw)
+            if not is_valid_email(email):
+                raise HTTPException(status_code=400, detail="Введите корректную почту")
+            user = conn.execute("SELECT * FROM users WHERE lower(email)=? AND is_dev=0", (email,)).fetchone()
         else:
-            user = conn.execute("SELECT id FROM users WHERE phone=? AND is_dev=0", (target,)).fetchone()
+            phone = normalize_phone(raw)
+            if is_valid_phone(phone):
+                user = conn.execute("SELECT * FROM users WHERE phone=? AND is_dev=0", (phone,)).fetchone()
+            if not user:
+                uname = normalize_username(raw)
+                if uname:
+                    user = conn.execute("SELECT * FROM users WHERE lower(username)=? AND is_dev=0", (uname,)).fetchone()
+
         if not user:
             raise HTTPException(status_code=404, detail="Аккаунт с такими данными не найден")
-        res = _issue_otp(conn, target, channel, "reset")
-        res["target"] = target
+        user_email = (user["email"] or "").strip().lower()
+        if not is_valid_email(user_email):
+            raise HTTPException(status_code=400, detail="У этого аккаунта не привязана почта для восстановления")
+
+        res = _issue_otp(conn, user_email, "email", "reset")
+        res["target"] = user_email
         return res
-    finally:
-        conn.close()
 
 
 @app.post("/api/auth/forgot/verify-code")
 def forgot_verify_code(req: ForgotVerifyReq, request: Request):
     _check_auth_rate(request, limit=25)
-    channel = "phone" if req.channel == "phone" else "email"
-    target = normalize_phone(req.target) if channel == "phone" else normalize_email(req.target)
-    conn = get_conn()
-    try:
-        if channel == "email":
-            user = conn.execute("SELECT id FROM users WHERE lower(email)=? AND is_dev=0", (target,)).fetchone()
-        else:
-            user = conn.execute("SELECT id FROM users WHERE phone=? AND is_dev=0", (target,)).fetchone()
+    target = normalize_email(req.target)
+    if not is_valid_email(target):
+        raise HTTPException(status_code=400, detail="Некорректная почта")
+    with db_conn() as conn:
+        user = conn.execute("SELECT id FROM users WHERE lower(email)=? AND is_dev=0", (target,)).fetchone()
         if not user:
             raise HTTPException(status_code=404, detail="Аккаунт не найден")
-        _check_otp(conn, target, channel, "reset", req.code)
+        _check_otp(conn, target, "email", "reset", req.code)
         return {
             "verified": True,
             "reset_proof": create_action_token("pwd_reset", {"uid": user["id"]}, 900),
         }
-    finally:
-        conn.close()
 
 
 @app.post("/api/auth/forgot/reset")
-def forgot_reset_password(req: ForgotResetReq, request: Request):
+async def forgot_reset_password(req: ForgotResetReq, request: Request):
     _check_auth_rate(request, limit=15)
-    if len(req.new_password) < 6 or len(req.new_password) > 128:
-        raise HTTPException(status_code=400, detail="Пароль: от 6 до 128 символов")
+    if len(req.new_password) < 6 or len(req.new_password) > 128 or not req.new_password.strip():
+        raise HTTPException(status_code=400, detail="Пароль: от 6 до 128 символов (не из одних пробелов)")
     tok = verify_action_token(req.reset_proof, "pwd_reset")
     if not tok:
         raise HTTPException(status_code=400, detail="Время сброса пароля истекло. Начните заново")
-    conn = get_conn()
-    try:
+    pw_hash = await asyncio.to_thread(hash_password, req.new_password)
+    with db_conn() as conn:
+        _consume_action_jti(conn, tok)
         user = conn.execute("SELECT * FROM users WHERE id=?", (tok["uid"],)).fetchone()
         if not user:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
+        new_tv = int(_row_get(user, "token_version", 0) or 0) + 1
         conn.execute(
-            "UPDATE users SET password_hash=? WHERE id=?",
-            (hash_password(req.new_password), user["id"]),
+            "UPDATE users SET password_hash=?, token_version=? WHERE id=?",
+            (pw_hash, new_tv, user["id"]),
         )
         conn.commit()
-        token = create_token(user["id"], user["username"])
-        return {"token": token, "user": _user_brief(user, user["id"])}
-    finally:
-        conn.close()
+        updated = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+        token = create_token(updated["id"], updated["username"], new_tv)
+        user_data = _user_brief(updated, updated["id"], conn)
+    await hub.disconnect_user(user["id"])
+    return {"token": token, "user": user_data}
 
 
 @app.get("/api/auth/me")
 def get_me(user=Depends(get_current_user)):
-    conn = get_conn()
-    row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-    conn.close()
-    return {"user": _user_brief(row, user["id"])}
+    with db_conn() as conn:
+        row = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+        return {"user": _user_brief(row, user["id"], conn)}
 
 
 # -------------------- Users, Profiles & Close Friends --------------------
 @app.get("/api/users")
 def list_users(q: str = Query(default=""), user=Depends(get_current_user)):
-    conn = get_conn()
-    like = f"%{q.strip().lower()}%"
-    rows = conn.execute(
-        "SELECT * FROM users WHERE lower(username) LIKE ? OR lower(display_name) LIKE ? ORDER BY is_verified DESC, id ASC LIMIT 50",
-        (like, like),
-    ).fetchall()
-    res = []
-    for r in rows:
-        info = _user_brief(r)
-        info["following"] = conn.execute(
-            "SELECT 1 FROM follows WHERE follower_id=? AND following_id=?", (user["id"], r["id"])
-        ).fetchone() is not None
-        info["followers_count"] = conn.execute(
-            "SELECT COUNT(*) FROM follows WHERE following_id=?", (r["id"],)
-        ).fetchone()[0]
-        info["is_close_friend"] = conn.execute(
-            "SELECT 1 FROM close_friends WHERE user_id=? AND friend_id=?", (user["id"], r["id"])
-        ).fetchone() is not None
-        res.append(info)
-    conn.close()
-    return {"users": res}
+    with db_conn() as conn:
+        q_clean = _escape_like(q.strip().casefold())
+        like = f"%{q_clean}%"
+        rows = conn.execute(
+            "SELECT * FROM users WHERE u_lower(username) LIKE ? ESCAPE '\\' OR u_lower(display_name) LIKE ? ESCAPE '\\' ORDER BY is_verified DESC, id ASC LIMIT 50",
+            (like, like),
+        ).fetchall()
+        res = []
+        for r in rows:
+            info = _user_brief(r, user["id"], conn)
+            info["following"] = conn.execute(
+                "SELECT 1 FROM follows WHERE follower_id=? AND following_id=?", (user["id"], r["id"])
+            ).fetchone() is not None
+            info["followers_count"] = conn.execute(
+                "SELECT COUNT(*) FROM follows WHERE following_id=?", (r["id"],)
+            ).fetchone()[0]
+            info["is_close_friend"] = conn.execute(
+                "SELECT 1 FROM close_friends WHERE user_id=? AND friend_id=?", (user["id"], r["id"])
+            ).fetchone() is not None
+            res.append(info)
+        return {"users": res}
 
 
 @app.get("/api/close-friends")
 def get_close_friends(user=Depends(get_current_user)):
-    conn = get_conn()
-    rows = conn.execute(
-        "SELECT u.* FROM close_friends cf JOIN users u ON u.id=cf.friend_id WHERE cf.user_id=? ORDER BY cf.created_at DESC",
-        (user["id"],),
-    ).fetchall()
-    conn.close()
-    return {"close_friends": [_user_brief(r) for r in rows]}
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT u.* FROM close_friends cf JOIN users u ON u.id=cf.friend_id WHERE cf.user_id=? ORDER BY cf.created_at DESC",
+            (user["id"],),
+        ).fetchall()
+        return {"close_friends": [_user_brief(r, user["id"], conn) for r in rows]}
 
 
 @app.post("/api/close-friends/{friend_id}")
 def toggle_close_friend(friend_id: int, user=Depends(get_current_user)):
+    _assert_db_id(friend_id, detail="Пользователь не найден")
     if friend_id == user["id"]:
         raise HTTPException(status_code=400, detail="Нельзя добавить себя")
-    conn = get_conn()
-    exists = conn.execute(
-        "SELECT 1 FROM close_friends WHERE user_id=? AND friend_id=?",
-        (user["id"], friend_id),
-    ).fetchone()
-    if exists:
-        conn.execute("DELETE FROM close_friends WHERE user_id=? AND friend_id=?", (user["id"], friend_id))
-        is_cf = False
-    else:
-        conn.execute(
-            "INSERT INTO close_friends(user_id, friend_id, created_at) VALUES (?,?,?)",
-            (user["id"], friend_id, int(time.time())),
+    with db_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM users WHERE id=?", (friend_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Пользователь не найден")
+        cur = conn.execute(
+            "DELETE FROM close_friends WHERE user_id=? AND friend_id=?",
+            (user["id"], friend_id),
         )
-        is_cf = True
-    conn.commit()
-    conn.close()
-    return {"is_close_friend": is_cf}
+        if cur.rowcount > 0:
+            is_cf = False
+        else:
+            conn.execute(
+                "INSERT OR IGNORE INTO close_friends(user_id, friend_id, created_at) VALUES (?,?,?)",
+                (user["id"], friend_id, int(time.time())),
+            )
+            is_cf = True
+        conn.commit()
+        return {"is_close_friend": is_cf}
 
 
 @app.get("/api/users/{username}")
 def get_profile(username: str, user=Depends(get_current_user)):
-    conn = get_conn()
-    target = conn.execute("SELECT * FROM users WHERE lower(username)=?", (username.lower().lstrip("@"),)).fetchone()
-    if not target:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Профиль не найден")
-    tid = target["id"]
-    profile = _user_brief(target, user["id"], conn)
-    profile["followers_count"] = conn.execute("SELECT COUNT(*) FROM follows WHERE following_id=?", (tid,)).fetchone()[0]
-    profile["following_count"] = conn.execute("SELECT COUNT(*) FROM follows WHERE follower_id=?", (tid,)).fetchone()[0]
-    profile["posts_count"] = conn.execute("SELECT COUNT(*) FROM posts WHERE user_id=?", (tid,)).fetchone()[0]
-    profile["is_me"] = tid == user["id"]
-    profile["following"] = conn.execute(
-        "SELECT 1 FROM follows WHERE follower_id=? AND following_id=?", (user["id"], tid)
-    ).fetchone() is not None
-    profile["is_close_friend"] = conn.execute(
-        "SELECT 1 FROM close_friends WHERE user_id=? AND friend_id=?", (user["id"], tid)
-    ).fetchone() is not None
-    profile["is_blocked"] = conn.execute(
-        "SELECT 1 FROM blocked_users WHERE user_id=? AND blocked_id=?", (user["id"], tid)
-    ).fetchone() is not None
+    with db_conn() as conn:
+        target = conn.execute("SELECT * FROM users WHERE lower(username)=?", (username.lower().lstrip("@"),)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Профиль не найден")
+        tid = target["id"]
+        profile = _user_brief(target, user["id"], conn)
+        profile["followers_count"] = conn.execute("SELECT COUNT(*) FROM follows WHERE following_id=?", (tid,)).fetchone()[0]
+        profile["following_count"] = conn.execute("SELECT COUNT(*) FROM follows WHERE follower_id=?", (tid,)).fetchone()[0]
+        profile["posts_count"] = conn.execute("SELECT COUNT(*) FROM posts WHERE user_id=?", (tid,)).fetchone()[0]
+        profile["is_me"] = tid == user["id"]
+        profile["following"] = conn.execute(
+            "SELECT 1 FROM follows WHERE follower_id=? AND following_id=?", (user["id"], tid)
+        ).fetchone() is not None
+        profile["is_close_friend"] = conn.execute(
+            "SELECT 1 FROM close_friends WHERE user_id=? AND friend_id=?", (user["id"], tid)
+        ).fetchone() is not None
+        profile["is_blocked"] = conn.execute(
+            "SELECT 1 FROM blocked_users WHERE user_id=? AND blocked_id=?", (user["id"], tid)
+        ).fetchone() is not None
 
-    posts_rows = conn.execute("SELECT * FROM posts WHERE user_id=? ORDER BY created_at DESC", (tid,)).fetchall()
-    posts = [_enrich_post(conn, p, user["id"]) for p in posts_rows]
+        posts_rows = conn.execute("SELECT * FROM posts WHERE user_id=? ORDER BY created_at DESC, id DESC", (tid,)).fetchall()
+        posts = [_enrich_post(conn, p, user["id"]) for p in posts_rows]
 
-    saved = []
-    if tid == user["id"]:
-        saved_rows = conn.execute(
-            "SELECT p.* FROM post_bookmarks b JOIN posts p ON p.id=b.post_id WHERE b.user_id=? ORDER BY b.created_at DESC",
+        saved = []
+        if tid == user["id"]:
+            saved_rows = conn.execute(
+                "SELECT p.* FROM post_bookmarks b JOIN posts p ON p.id=b.post_id WHERE b.user_id=? ORDER BY b.created_at DESC, p.id DESC",
+                (tid,),
+            ).fetchall()
+            saved = [_enrich_post(conn, p, user["id"]) for p in saved_rows]
+
+        linked_channel = None
+        ch_row = conn.execute(
+            "SELECT * FROM chats WHERE type='channel' AND linked_user_id=? ORDER BY id ASC LIMIT 1",
             (tid,),
-        ).fetchall()
-        saved = [_enrich_post(conn, p, user["id"]) for p in saved_rows]
+        ).fetchone()
+        if ch_row:
+            ch_msgs = conn.execute(
+                "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 ORDER BY id DESC LIMIT 20",
+                (ch_row["id"],),
+            ).fetchall()
+            linked_channel = {
+                "id": ch_row["id"],
+                "title": ch_row["title"],
+                "description": ch_row["description"] or "",
+                "members_count": conn.execute("SELECT COUNT(*) FROM chat_members WHERE chat_id=?", (ch_row["id"],)).fetchone()[0],
+                "is_member": conn.execute(
+                    "SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?", (ch_row["id"], user["id"])
+                ).fetchone() is not None,
+                "messages": [_enrich_message(conn, m, user["id"]) for m in ch_msgs],
+            }
 
-    # Channel-to-Profile Sync: linked channel + its latest broadcasts
-    linked_channel = None
-    ch_row = conn.execute(
-        "SELECT * FROM chats WHERE type='channel' AND linked_user_id=? ORDER BY id ASC LIMIT 1",
-        (tid,),
-    ).fetchone()
-    if ch_row:
-        ch_msgs = conn.execute(
-            "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 ORDER BY id DESC LIMIT 20",
-            (ch_row["id"],),
-        ).fetchall()
-        linked_channel = {
-            "id": ch_row["id"],
-            "title": ch_row["title"],
-            "description": ch_row["description"] or "",
-            "members_count": conn.execute("SELECT COUNT(*) FROM chat_members WHERE chat_id=?", (ch_row["id"],)).fetchone()[0],
-            "is_member": conn.execute(
-                "SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?", (ch_row["id"], user["id"])
-            ).fetchone() is not None,
-            "messages": [_enrich_message(conn, m, user["id"]) for m in ch_msgs],
-        }
-
-    conn.close()
-    return {"profile": profile, "posts": posts, "saved": saved, "linked_channel": linked_channel}
+        return {"profile": profile, "posts": posts, "saved": saved, "linked_channel": linked_channel}
 
 
 @app.get("/api/users/{username}/followers")
 def list_followers(username: str, user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         target = conn.execute("SELECT id FROM users WHERE lower(username)=?", (username.lower().lstrip("@"),)).fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="Профиль не найден")
@@ -1315,14 +1576,11 @@ def list_followers(username: str, user=Depends(get_current_user)):
             item["is_me"] = r["id"] == user["id"]
             users.append(item)
         return {"users": users}
-    finally:
-        conn.close()
 
 
 @app.get("/api/users/{username}/following")
 def list_following(username: str, user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         target = conn.execute("SELECT id FROM users WHERE lower(username)=?", (username.lower().lstrip("@"),)).fetchone()
         if not target:
             raise HTTPException(status_code=404, detail="Профиль не найден")
@@ -1341,8 +1599,6 @@ def list_following(username: str, user=Depends(get_current_user)):
             item["is_me"] = r["id"] == user["id"]
             users.append(item)
         return {"users": users}
-    finally:
-        conn.close()
 
 
 @app.patch("/api/users/me")
@@ -1356,11 +1612,12 @@ async def update_profile(
     avatar: Optional[UploadFile] = File(default=None),
     user=Depends(get_current_user),
 ):
-    old_avatar = user["avatar_url"] or ""
-    avatar_url = old_avatar
-    if avatar and avatar.filename:
-        avatar_url, _ = await _save_upload(avatar, "avatars")
-    dn = (display_name.strip()[:50] if display_name is not None and display_name.strip() else user["display_name"])
+    if display_name is not None:
+        if not display_name.strip():
+            raise HTTPException(status_code=400, detail="Имя не может быть пустым")
+        dn = display_name.strip()[:50]
+    else:
+        dn = user["display_name"]
     new_bio = bio.strip()[:240] if bio is not None else (user["bio"] or "")
     accent = (
         theme_accent
@@ -1385,26 +1642,36 @@ async def update_profile(
     if privacy_read_receipts is not None:
         rr = 1 if privacy_read_receipts.lower() in {"1", "true", "yes"} else 0
 
-    conn = get_conn()
-    try:
-        if new_username.lower() != user["username"].lower():
+    if new_username.lower() != user["username"].lower():
+        with db_conn() as conn:
             taken = conn.execute(
                 "SELECT 1 FROM users WHERE lower(username)=? AND id!=?",
                 (new_username.lower(), user["id"]),
             ).fetchone()
             if taken:
                 raise HTTPException(status_code=409, detail="Этот @username уже занят")
-        conn.execute(
-            "UPDATE users SET username=?, display_name=?, bio=?, avatar_url=?, theme_accent=?, privacy_last_seen=?, privacy_read_receipts=? WHERE id=?",
-            (new_username, dn, new_bio, avatar_url, accent, ls, rr, user["id"]),
-        )
-        conn.commit()
-        updated = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-    finally:
-        conn.close()
+
+    old_avatar = user["avatar_url"] or ""
+    avatar_url = old_avatar
+    if avatar and avatar.filename:
+        avatar_url, _ = await _save_upload(avatar, "avatars", allowed_types={"image"})
+
+    try:
+        with db_conn() as conn:
+            conn.execute(
+                "UPDATE users SET username=?, display_name=?, bio=?, avatar_url=?, theme_accent=?, privacy_last_seen=?, privacy_read_receipts=? WHERE id=?",
+                (new_username, dn, new_bio, avatar_url, accent, ls, rr, user["id"]),
+            )
+            conn.commit()
+            updated = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
+            user_data = _user_brief(updated, user["id"], conn)
+    except sqlite3.IntegrityError:
+        if avatar_url != old_avatar:
+            _remove_local_upload(avatar_url)
+        raise HTTPException(status_code=409, detail="Этот @username уже занят")
     if avatar_url != old_avatar:
         _remove_local_upload(old_avatar)
-    return {"user": _user_brief(updated, user["id"])}
+    return {"user": user_data}
 
 
 class ChangePasswordReq(BaseModel):
@@ -1413,40 +1680,40 @@ class ChangePasswordReq(BaseModel):
 
 
 @app.post("/api/auth/change-password")
-def change_password(req: ChangePasswordReq, user=Depends(get_current_user)):
-    if len(req.new_password) < 4 or len(req.new_password) > 128:
-        raise HTTPException(status_code=400, detail="Новый пароль должен быть от 4 до 128 символов")
-    conn = get_conn()
-    try:
-        row = conn.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
-        if not row or not verify_password(req.current_password, row["password_hash"]):
-            raise HTTPException(status_code=400, detail="Неверный текущий пароль")
-        conn.execute("UPDATE users SET password_hash=? WHERE id=?", (hash_password(req.new_password), user["id"]))
+async def change_password(req: ChangePasswordReq, request: Request, user=Depends(get_current_user)):
+    _check_auth_rate(request, limit=15)
+    if len(req.new_password) < 6 or len(req.new_password) > 128 or not req.new_password.strip():
+        raise HTTPException(status_code=400, detail="Новый пароль должен быть от 6 до 128 символов (не из одних пробелов)")
+    with db_conn() as conn:
+        row = conn.execute("SELECT password_hash, username, token_version FROM users WHERE id=?", (user["id"],)).fetchone()
+    if not row or not await asyncio.to_thread(verify_password, req.current_password, row["password_hash"]):
+        raise HTTPException(status_code=400, detail="Неверный текущий пароль")
+    new_hash = await asyncio.to_thread(hash_password, req.new_password)
+    with db_conn() as conn:
+        new_tv = int(_row_get(row, "token_version", 0) or 0) + 1
+        conn.execute("UPDATE users SET password_hash=?, token_version=? WHERE id=?", (new_hash, new_tv, user["id"]))
         conn.commit()
-        return {"ok": True}
-    finally:
-        conn.close()
+    await hub.disconnect_user(user["id"])
+    new_token = create_token(user["id"], row["username"], new_tv)
+    return {"ok": True, "token": new_token}
 
 
 @app.get("/api/blocks")
 def list_blocked_users(user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         rows = conn.execute(
             "SELECT u.* FROM blocked_users b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=? ORDER BY b.created_at DESC",
             (user["id"],),
         ).fetchall()
         return {"users": [_user_brief(r, user["id"], conn) for r in rows]}
-    finally:
-        conn.close()
 
 
 @app.post("/api/blocks/{target_id}")
 def block_user(target_id: int, user=Depends(get_current_user)):
+    _assert_db_id(target_id, detail="Пользователь не найден")
     if target_id == user["id"]:
         raise HTTPException(status_code=400, detail="Нельзя заблокировать себя")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         if not conn.execute("SELECT id FROM users WHERE id=?", (target_id,)).fetchone():
             raise HTTPException(status_code=404, detail="Пользователь не найден")
         conn.execute(
@@ -1455,25 +1722,20 @@ def block_user(target_id: int, user=Depends(get_current_user)):
         )
         conn.commit()
         return {"blocked": True}
-    finally:
-        conn.close()
 
 
 @app.delete("/api/blocks/{target_id}")
 def unblock_user(target_id: int, user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    _assert_db_id(target_id, detail="Пользователь не найден")
+    with db_conn() as conn:
         conn.execute("DELETE FROM blocked_users WHERE user_id=? AND blocked_id=?", (user["id"], target_id))
         conn.commit()
         return {"blocked": False}
-    finally:
-        conn.close()
 
 
 @app.get("/api/notifications")
 def list_notifications(user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         rows = conn.execute(
             "SELECT * FROM notifications WHERE user_id=? ORDER BY id DESC LIMIT 50",
             (user["id"],),
@@ -1495,40 +1757,43 @@ def list_notifications(user=Depends(get_current_user)):
                 "actor": _user_brief(actor, user["id"], conn) if actor else None,
             })
         return {"notifications": items, "unread_count": unread}
-    finally:
-        conn.close()
 
 
 @app.post("/api/notifications/read")
 def mark_notifications_read(user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         conn.execute("UPDATE notifications SET is_read=1 WHERE user_id=?", (user["id"],))
         conn.commit()
         return {"ok": True}
-    finally:
-        conn.close()
 
 
 @app.post("/api/users/{target_id}/follow")
 async def toggle_follow(target_id: int, user=Depends(get_current_user)):
+    _assert_db_id(target_id, detail="Пользователь не найден")
     if target_id == user["id"]:
         raise HTTPException(status_code=400, detail="Нельзя подписаться на себя")
-    conn = get_conn()
     notif = None
-    try:
-        exists = conn.execute("SELECT 1 FROM follows WHERE follower_id=? AND following_id=?", (user["id"], target_id)).fetchone()
-        if exists:
-            conn.execute("DELETE FROM follows WHERE follower_id=? AND following_id=?", (user["id"], target_id))
+    with db_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM users WHERE id=?", (target_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Пользователь не найден")
+        if _is_blocked(conn, user["id"], target_id):
+            raise HTTPException(status_code=403, detail="Пользователь заблокирован")
+        cur = conn.execute(
+            "DELETE FROM follows WHERE follower_id=? AND following_id=?",
+            (user["id"], target_id),
+        )
+        if cur.rowcount > 0:
             following = False
         else:
-            conn.execute("INSERT INTO follows(follower_id, following_id, created_at) VALUES (?,?,?)", (user["id"], target_id, int(time.time())))
+            conn.execute(
+                "INSERT OR IGNORE INTO follows(follower_id, following_id, created_at) VALUES (?,?,?)",
+                (user["id"], target_id, int(time.time())),
+            )
             following = True
             notif = _create_notification(conn, target_id, user["id"], "follow", user["id"], "подписался(-ась) на вас")
         conn.commit()
         count = conn.execute("SELECT COUNT(*) FROM follows WHERE following_id=?", (target_id,)).fetchone()[0]
-    finally:
-        conn.close()
     if notif:
         await hub.send_to_users([target_id], {"type": "notification:new", "notification": notif})
     return {"following": following, "followers_count": count}
@@ -1544,37 +1809,45 @@ class NoteReq(BaseModel):
 @app.get("/api/notes")
 def get_notes(user=Depends(get_current_user)):
     now = int(time.time())
-    conn = get_conn()
-    rows = conn.execute(
-        """
-        SELECT n.*, u.username, u.display_name, u.avatar_url, u.is_verified, u.theme_accent, u.last_seen
-        FROM notes n JOIN users u ON u.id=n.user_id
-        WHERE n.expires_at > ?
-        ORDER BY (n.user_id = ?) DESC, n.created_at DESC
-        """,
-        (now, user["id"]),
-    ).fetchall()
-    notes = []
-    for r in rows:
-        if r["close_friends_only"] and not _is_close_friend(conn, r["user_id"], user["id"]):
-            continue
-        notes.append({
-            "id": r["id"],
-            "user_id": r["user_id"],
-            "text": r["text"],
-            "mood_emoji": r["mood_emoji"] or "☕",
-            "close_friends_only": bool(r["close_friends_only"]),
-            "created_at": r["created_at"],
-            "user": {
+    with db_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT n.*, u.id AS uid, u.username, u.display_name, u.bio, u.avatar_url,
+                   u.is_verified, u.theme_accent, u.last_seen, u.privacy_last_seen, u.privacy_read_receipts
+            FROM notes n JOIN users u ON u.id=n.user_id
+            WHERE n.expires_at > ?
+            ORDER BY (n.user_id = ?) DESC, n.created_at DESC
+            """,
+            (now, user["id"]),
+        ).fetchall()
+        notes = []
+        for r in rows:
+            if r["close_friends_only"] and not _is_close_friend(conn, r["user_id"], user["id"]):
+                continue
+            if _is_blocked(conn, user["id"], r["user_id"]):
+                continue
+            user_row = {
                 "id": r["user_id"],
                 "username": r["username"],
                 "display_name": r["display_name"],
+                "bio": r["bio"],
                 "avatar_url": r["avatar_url"],
-                "online": hub.is_online(r["user_id"]),
-            },
-        })
-    conn.close()
-    return {"notes": notes}
+                "is_verified": r["is_verified"],
+                "theme_accent": r["theme_accent"],
+                "last_seen": r["last_seen"],
+                "privacy_last_seen": r["privacy_last_seen"],
+                "privacy_read_receipts": r["privacy_read_receipts"],
+            }
+            notes.append({
+                "id": r["id"],
+                "user_id": r["user_id"],
+                "text": r["text"],
+                "mood_emoji": r["mood_emoji"] or "☕",
+                "close_friends_only": bool(r["close_friends_only"]),
+                "created_at": r["created_at"],
+                "user": _user_brief(user_row, user["id"], conn),
+            })
+        return {"notes": notes}
 
 
 @app.post("/api/notes")
@@ -1584,8 +1857,7 @@ async def upsert_note(req: NoteReq, user=Depends(get_current_user)):
         raise HTTPException(status_code=400, detail="Заметка не может быть пустой")
     now = int(time.time())
     cf_only = 1 if req.close_friends_only else 0
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         conn.execute(
             """
             INSERT INTO notes(user_id, text, mood_emoji, close_friends_only, created_at, expires_at)
@@ -1597,12 +1869,10 @@ async def upsert_note(req: NoteReq, user=Depends(get_current_user)):
               created_at=excluded.created_at,
               expires_at=excluded.expires_at
             """,
-            (user["id"], text, req.mood_emoji[:4] or "☕", cf_only, now, now + 86400),
+            (user["id"], text, req.mood_emoji.strip()[:16] or "☕", cf_only, now, now + 86400),
         )
         conn.commit()
         cf_targets = [user["id"], *_close_friend_ids(conn, user["id"])] if cf_only else None
-    finally:
-        conn.close()
     if cf_targets is not None:
         await hub.send_to_users(cf_targets, {"type": "note:updated", "user_id": user["id"]})
     else:
@@ -1612,10 +1882,9 @@ async def upsert_note(req: NoteReq, user=Depends(get_current_user)):
 
 @app.delete("/api/notes")
 async def delete_note(user=Depends(get_current_user)):
-    conn = get_conn()
-    conn.execute("DELETE FROM notes WHERE user_id=?", (user["id"],))
-    conn.commit()
-    conn.close()
+    with db_conn() as conn:
+        conn.execute("DELETE FROM notes WHERE user_id=?", (user["id"],))
+        conn.commit()
     await hub.broadcast_all({"type": "note:updated", "user_id": user["id"]})
     return {"ok": True}
 
@@ -1624,40 +1893,41 @@ async def delete_note(user=Depends(get_current_user)):
 @app.get("/api/stories")
 def get_stories(user=Depends(get_current_user)):
     now = int(time.time())
-    conn = get_conn()
-    rows = conn.execute(
-        "SELECT * FROM stories WHERE expires_at > ? ORDER BY created_at ASC",
-        (now,),
-    ).fetchall()
-    grouped: Dict[int, dict] = {}
-    for s in rows:
-        uid = s["user_id"]
-        if s["close_friends_only"] and not _is_close_friend(conn, uid, user["id"]):
-            continue
-        if uid not in grouped:
-            u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-            if not u:
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT * FROM stories WHERE expires_at > ? ORDER BY created_at ASC",
+            (now,),
+        ).fetchall()
+        grouped: Dict[int, dict] = {}
+        for s in rows:
+            uid = s["user_id"]
+            if s["close_friends_only"] and not _is_close_friend(conn, uid, user["id"]):
                 continue
-            grouped[uid] = {"user": _user_brief(u), "stories": [], "has_unseen": False, "has_close_friends": False}
-        viewed = conn.execute("SELECT 1 FROM story_views WHERE story_id=? AND user_id=?", (s["id"], user["id"])).fetchone() is not None
-        views_count = conn.execute("SELECT COUNT(*) FROM story_views WHERE story_id=?", (s["id"],)).fetchone()[0]
-        if not viewed and uid != user["id"]:
-            grouped[uid]["has_unseen"] = True
-        if s["close_friends_only"]:
-            grouped[uid]["has_close_friends"] = True
-        grouped[uid]["stories"].append({
-            "id": s["id"],
-            "user_id": uid,
-            "media_url": s["media_url"],
-            "media_type": s["media_type"] or "image",
-            "caption": s["caption"] or "",
-            "close_friends_only": bool(s["close_friends_only"]),
-            "created_at": s["created_at"],
-            "viewed": viewed,
-            "views_count": views_count,
-        })
-    conn.close()
-    groups = list(grouped.values())
+            if _is_blocked(conn, user["id"], uid):
+                continue
+            if uid not in grouped:
+                u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+                if not u:
+                    continue
+                grouped[uid] = {"user": _user_brief(u, user["id"], conn), "stories": [], "has_unseen": False, "has_close_friends": False}
+            viewed = conn.execute("SELECT 1 FROM story_views WHERE story_id=? AND user_id=?", (s["id"], user["id"])).fetchone() is not None
+            views_count = conn.execute("SELECT COUNT(*) FROM story_views WHERE story_id=?", (s["id"],)).fetchone()[0]
+            if not viewed and uid != user["id"]:
+                grouped[uid]["has_unseen"] = True
+            if s["close_friends_only"]:
+                grouped[uid]["has_close_friends"] = True
+            grouped[uid]["stories"].append({
+                "id": s["id"],
+                "user_id": uid,
+                "media_url": s["media_url"],
+                "media_type": s["media_type"] or "image",
+                "caption": s["caption"] or "",
+                "close_friends_only": bool(s["close_friends_only"]),
+                "created_at": s["created_at"],
+                "viewed": viewed,
+                "views_count": views_count,
+            })
+        groups = list(grouped.values())
     groups.sort(key=lambda g: (0 if g["user"]["id"] == user["id"] else 1, 0 if g["has_unseen"] else 1, -g["stories"][-1]["created_at"]))
     return {"story_groups": groups}
 
@@ -1669,7 +1939,7 @@ async def create_story(
     file: UploadFile = File(...),
     user=Depends(get_current_user),
 ):
-    url, mtype = await _save_upload(file, "stories")
+    url, mtype = await _save_upload(file, "stories", allowed_types={"image", "video"})
     now = int(time.time())
     cf_only = 1 if close_friends_only else 0
     conn = get_conn()
@@ -1803,44 +2073,56 @@ async def reply_to_story(story_id: int, req: StoryReplyReq, user=Depends(get_cur
 @app.get("/api/posts")
 def list_posts(
     tab: str = Query(default="feed"),  # feed | following | saved
-    before_id: Optional[int] = Query(default=None),
+    before_id: Optional[int] = Query(default=None, ge=1),
     limit: int = Query(default=40, ge=1, le=100),
     user=Depends(get_current_user),
 ):
-    conn = get_conn()
-    if tab == "saved":
-        rows = conn.execute(
-            "SELECT p.* FROM post_bookmarks b JOIN posts p ON p.id=b.post_id WHERE b.user_id=? ORDER BY b.created_at DESC LIMIT ?",
-            (user["id"], limit),
-        ).fetchall()
-    elif tab == "following":
-        if before_id:
-            rows = conn.execute(
-                """
-                SELECT p.* FROM posts p
-                WHERE (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
-                  AND p.id < ?
-                ORDER BY p.id DESC LIMIT ?
-                """,
-                (user["id"], user["id"], before_id, limit),
-            ).fetchall()
+    if tab not in {"feed", "following", "saved"}:
+        raise HTTPException(status_code=400, detail="Неизвестная вкладка ленты")
+    if before_id is not None:
+        _assert_db_id(before_id, status_code=400, detail="Некорректный before_id")
+    fetch_limit = limit + 1
+    with db_conn() as conn:
+        if tab == "saved":
+            if before_id is not None:
+                rows = conn.execute(
+                    "SELECT p.* FROM post_bookmarks b JOIN posts p ON p.id=b.post_id WHERE b.user_id=? AND p.id < ? ORDER BY p.id DESC LIMIT ?",
+                    (user["id"], before_id, fetch_limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT p.* FROM post_bookmarks b JOIN posts p ON p.id=b.post_id WHERE b.user_id=? ORDER BY p.id DESC LIMIT ?",
+                    (user["id"], fetch_limit),
+                ).fetchall()
+        elif tab == "following":
+            if before_id is not None:
+                rows = conn.execute(
+                    """
+                    SELECT p.* FROM posts p
+                    WHERE (p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?))
+                      AND p.id < ?
+                    ORDER BY p.id DESC LIMIT ?
+                    """,
+                    (user["id"], user["id"], before_id, fetch_limit),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    """
+                    SELECT p.* FROM posts p
+                    WHERE p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
+                    ORDER BY p.id DESC LIMIT ?
+                    """,
+                    (user["id"], user["id"], fetch_limit),
+                ).fetchall()
         else:
-            rows = conn.execute(
-                """
-                SELECT p.* FROM posts p
-                WHERE p.user_id = ? OR p.user_id IN (SELECT following_id FROM follows WHERE follower_id = ?)
-                ORDER BY p.id DESC LIMIT ?
-                """,
-                (user["id"], user["id"], limit),
-            ).fetchall()
-    else:
-        if before_id:
-            rows = conn.execute("SELECT * FROM posts WHERE id < ? ORDER BY id DESC LIMIT ?", (before_id, limit)).fetchall()
-        else:
-            rows = conn.execute("SELECT * FROM posts ORDER BY id DESC LIMIT ?", (limit,)).fetchall()
-    posts = [_enrich_post(conn, r, user["id"]) for r in rows]
-    conn.close()
-    return {"posts": posts, "has_more": len(posts) == limit}
+            if before_id is not None:
+                rows = conn.execute("SELECT * FROM posts WHERE id < ? ORDER BY id DESC LIMIT ?", (before_id, fetch_limit)).fetchall()
+            else:
+                rows = conn.execute("SELECT * FROM posts ORDER BY id DESC LIMIT ?", (fetch_limit,)).fetchall()
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        posts = [_enrich_post(conn, r, user["id"]) for r in rows]
+        return {"posts": posts, "has_more": has_more}
 
 
 @app.post("/api/posts")
@@ -1864,20 +2146,23 @@ async def create_post(
 
     media_items = []
     for up in uploads:
-        url, mtype = await _save_upload(up, "posts")
+        url, mtype = await _save_upload(up, "posts", allowed_types={"image", "video"})
         media_items.append({"url": url, "type": mtype})
 
     first_url = media_items[0]["url"]
     first_type = media_items[0]["type"]
     cap_clean = caption.strip()[:2200]
     now = int(time.time())
-    conn = get_conn()
-    try:
-        # Validate channel admin permission BEFORE writing channel_id onto the post
+    with db_conn() as conn:
+        # Validate channel type + admin permission BEFORE writing channel_id onto the post
         valid_channel_id = None
         if crosspost_channel_id:
             mem = conn.execute(
-                "SELECT role FROM chat_members WHERE chat_id=? AND user_id=?",
+                """
+                SELECT cm.role FROM chat_members cm
+                JOIN chats c ON c.id = cm.chat_id
+                WHERE cm.chat_id=? AND cm.user_id=? AND c.type='channel'
+                """,
                 (crosspost_channel_id, user["id"]),
             ).fetchone()
             if mem and mem["role"] in {"owner", "admin"}:
@@ -1890,7 +2175,6 @@ async def create_post(
         )
         pid = cur.lastrowid
 
-        # Optional Channel-to-Profile crosspost
         crossposted_msg = None
         crossposted_members: List[int] = []
         if valid_channel_id:
@@ -1900,7 +2184,6 @@ async def create_post(
             )
             cmid = cur.lastrowid
             cur.execute("UPDATE chats SET updated_at=? WHERE id=?", (now, valid_channel_id))
-            conn.commit()
             crow = conn.execute("SELECT * FROM messages WHERE id=?", (cmid,)).fetchone()
             crossposted_msg = _enrich_message(conn, crow, user["id"])
             crossposted_members = _chat_member_ids(conn, valid_channel_id)
@@ -1908,10 +2191,20 @@ async def create_post(
         conn.commit()
         row = conn.execute("SELECT * FROM posts WHERE id=?", (pid,)).fetchone()
         post = _enrich_post(conn, row, user["id"])
-    finally:
-        conn.close()
+        follower_ids = [
+            r["follower_id"]
+            for r in conn.execute("SELECT follower_id FROM follows WHERE following_id=?", (user["id"],)).fetchall()
+        ]
 
-    await hub.broadcast_all({"type": "post:new", "post": post})
+    # Broadcast viewer-accurate author_following flag so followers' Following tab receives the post
+    online_all = hub._online_ids()
+    follower_set = set(follower_ids)
+    followers_online = [u for u in online_all if u in follower_set]
+    others_online = [u for u in online_all if u not in follower_set]
+    if followers_online:
+        await hub.send_to_users(followers_online, {"type": "post:new", "post": {**post, "author_following": True}})
+    if others_online:
+        await hub.send_to_users(others_online, {"type": "post:new", "post": {**post, "author_following": False}})
     if crossposted_msg and valid_channel_id:
         await hub.send_to_users(
             crossposted_members,
@@ -1922,26 +2215,24 @@ async def create_post(
 
 @app.post("/api/posts/{post_id}/like")
 async def toggle_like(post_id: int, user=Depends(get_current_user)):
-    conn = get_conn()
+    _assert_db_id(post_id, detail="Публикация не найдена")
     notif = None
     owner_id = 0
-    try:
+    with db_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
         post = conn.execute("SELECT user_id FROM posts WHERE id=?", (post_id,)).fetchone()
         if not post:
             raise HTTPException(status_code=404, detail="Публикация не найдена")
         owner_id = post["user_id"]
-        exists = conn.execute("SELECT 1 FROM post_likes WHERE post_id=? AND user_id=?", (post_id, user["id"])).fetchone()
-        if exists:
-            conn.execute("DELETE FROM post_likes WHERE post_id=? AND user_id=?", (post_id, user["id"]))
+        cur = conn.execute("DELETE FROM post_likes WHERE post_id=? AND user_id=?", (post_id, user["id"]))
+        if cur.rowcount > 0:
             liked = False
         else:
-            conn.execute("INSERT INTO post_likes(post_id, user_id, created_at) VALUES (?,?,?)", (post_id, user["id"], int(time.time())))
+            conn.execute("INSERT OR IGNORE INTO post_likes(post_id, user_id, created_at) VALUES (?,?,?)", (post_id, user["id"], int(time.time())))
             liked = True
             notif = _create_notification(conn, owner_id, user["id"], "like", post_id, "оценил(а) вашу публикацию")
         conn.commit()
         count = conn.execute("SELECT COUNT(*) FROM post_likes WHERE post_id=?", (post_id,)).fetchone()[0]
-    finally:
-        conn.close()
     if notif and owner_id:
         await hub.send_to_users([owner_id], {"type": "notification:new", "notification": notif})
     return {"liked": liked, "likes_count": count}
@@ -1972,44 +2263,46 @@ def list_post_likes(post_id: int, user=Depends(get_current_user)):
 
 @app.post("/api/posts/{post_id}/bookmark")
 def toggle_bookmark(post_id: int, user=Depends(get_current_user)):
-    conn = get_conn()
-    exists = conn.execute("SELECT 1 FROM post_bookmarks WHERE post_id=? AND user_id=?", (post_id, user["id"])).fetchone()
-    if exists:
-        conn.execute("DELETE FROM post_bookmarks WHERE post_id=? AND user_id=?", (post_id, user["id"]))
-        bookmarked = False
-    else:
-        conn.execute("INSERT INTO post_bookmarks(post_id, user_id, created_at) VALUES (?,?,?)", (post_id, user["id"], int(time.time())))
-        bookmarked = True
-    conn.commit()
-    conn.close()
-    return {"bookmarked": bookmarked}
+    _assert_db_id(post_id, detail="Публикация не найдена")
+    with db_conn() as conn:
+        conn.execute("BEGIN IMMEDIATE")
+        if not conn.execute("SELECT 1 FROM posts WHERE id=?", (post_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Публикация не найдена")
+        cur = conn.execute(
+            "DELETE FROM post_bookmarks WHERE post_id=? AND user_id=?",
+            (post_id, user["id"]),
+        )
+        if cur.rowcount > 0:
+            bookmarked = False
+        else:
+            conn.execute(
+                "INSERT OR IGNORE INTO post_bookmarks(post_id, user_id, created_at) VALUES (?,?,?)",
+                (post_id, user["id"], int(time.time())),
+            )
+            bookmarked = True
+        conn.commit()
+        return {"bookmarked": bookmarked}
 
 
 @app.get("/api/posts/{post_id}/comments")
 def list_comments(post_id: int, user=Depends(get_current_user)):
-    conn = get_conn()
-    rows = conn.execute(
-        "SELECT c.*, u.username, u.display_name, u.avatar_url, u.is_verified FROM post_comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=? ORDER BY c.created_at ASC",
-        (post_id,),
-    ).fetchall()
-    conn.close()
-    return {
-        "comments": [
-            {
-                "id": r["id"],
-                "text": r["text"],
-                "created_at": r["created_at"],
-                "author": {
-                    "id": r["user_id"],
-                    "username": r["username"],
-                    "display_name": r["display_name"],
-                    "avatar_url": r["avatar_url"],
-                    "is_verified": bool(r["is_verified"]),
-                },
-            }
-            for r in rows
-        ]
-    }
+    _assert_db_id(post_id, detail="Публикация не найдена")
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT c.id, c.text, c.created_at, u.* FROM post_comments c JOIN users u ON u.id=c.user_id WHERE c.post_id=? ORDER BY c.created_at ASC, c.id ASC",
+            (post_id,),
+        ).fetchall()
+        return {
+            "comments": [
+                {
+                    "id": r["id"],
+                    "text": r["text"],
+                    "created_at": r["created_at"],
+                    "author": _user_brief(r, user["id"], conn),
+                }
+                for r in rows
+            ]
+        }
 
 
 class CommentReq(BaseModel):
@@ -2030,6 +2323,8 @@ async def add_comment(post_id: int, req: CommentReq, user=Depends(get_current_us
         if not post:
             raise HTTPException(status_code=404, detail="Публикация не найдена")
         owner_id = post["user_id"]
+        if _is_blocked(conn, user["id"], owner_id):
+            raise HTTPException(status_code=403, detail="Нельзя комментировать публикации этого пользователя")
         cur = conn.cursor()
         cur.execute("INSERT INTO post_comments(post_id, user_id, text, created_at) VALUES (?,?,?,?)", (post_id, user["id"], txt, now))
         cid = cur.lastrowid
@@ -2106,48 +2401,54 @@ async def delete_post(post_id: int, user=Depends(get_current_user)):
 # -------------------- Chats & Messages (Secured + Paginated + Full CRUD) --------------------
 def _get_or_create_dm(conn, u1: int, u2: int) -> int:
     if u1 == u2:
-        row = conn.execute(
-            "SELECT c.id FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE c.type='dm' GROUP BY c.id HAVING COUNT(*)=1 AND MIN(m.user_id)=? LIMIT 1",
-            (u1,),
-        ).fetchone()
+        pair_key = f"saved:{u1}"
     else:
-        row = conn.execute(
-            """
-            SELECT c.id FROM chats c
-            JOIN chat_members m1 ON m1.chat_id=c.id AND m1.user_id=?
-            JOIN chat_members m2 ON m2.chat_id=c.id AND m2.user_id=?
-            WHERE c.type='dm' LIMIT 1
-            """,
-            (u1, u2),
-        ).fetchone()
+        a, b = sorted((u1, u2))
+        pair_key = f"dm:{a}:{b}"
+
+    row = conn.execute("SELECT id FROM chats WHERE dm_pair_key=? LIMIT 1", (pair_key,)).fetchone()
     if row:
         return row["id"]
+
     now = int(time.time())
     cur = conn.cursor()
-    cur.execute("INSERT INTO chats(type, title, theme, created_by, created_at, updated_at) VALUES ('dm','','obsidian',?,?,?)", (u1, now, now))
-    cid = cur.lastrowid
-    cur.execute("INSERT INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)", (cid, u1, now))
-    if u1 != u2:
-        cur.execute("INSERT INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)", (cid, u2, now))
-    conn.commit()
-    return cid
+    try:
+        if not conn.in_transaction:
+            cur.execute("BEGIN IMMEDIATE")
+        row = cur.execute("SELECT id FROM chats WHERE dm_pair_key=? LIMIT 1", (pair_key,)).fetchone()
+        if row:
+            return row["id"]
+        cur.execute(
+            "INSERT INTO chats(type, title, theme, dm_pair_key, created_by, created_at, updated_at) VALUES ('dm','','obsidian',?,?,?,?)",
+            (pair_key, u1, now, now),
+        )
+        cid = cur.lastrowid
+        cur.execute("INSERT INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)", (cid, u1, now))
+        if u1 != u2:
+            cur.execute("INSERT INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)", (cid, u2, now))
+        conn.commit()
+        return cid
+    except sqlite3.IntegrityError:
+        conn.rollback()
+        row = conn.execute("SELECT id FROM chats WHERE dm_pair_key=? LIMIT 1", (pair_key,)).fetchone()
+        if row:
+            return row["id"]
+        raise
 
 
 @app.get("/api/chats")
 def list_chats(user=Depends(get_current_user)):
-    conn = get_conn()
-    rows = conn.execute(
-        """
-        SELECT c.* FROM chats c
-        JOIN chat_members cm ON cm.chat_id=c.id
-        WHERE cm.user_id=?
-        ORDER BY cm.pinned DESC, c.updated_at DESC
-        """,
-        (user["id"],),
-    ).fetchall()
-    chats = [_enrich_chat(conn, r, user["id"]) for r in rows]
-    conn.close()
-    return {"chats": chats}
+    with db_conn() as conn:
+        rows = conn.execute(
+            """
+            SELECT c.* FROM chats c
+            JOIN chat_members cm ON cm.chat_id=c.id
+            WHERE cm.user_id=?
+            ORDER BY cm.pinned DESC, c.updated_at DESC, c.id DESC
+            """,
+            (user["id"],),
+        ).fetchall()
+        return {"chats": [_enrich_chat(conn, r, user["id"]) for r in rows]}
 
 
 class StartDmReq(BaseModel):
@@ -2156,27 +2457,23 @@ class StartDmReq(BaseModel):
 
 @app.post("/api/chats/saved")
 def get_saved_chat(user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         cid = _get_or_create_dm(conn, user["id"], user["id"])
         row = conn.execute("SELECT * FROM chats WHERE id=?", (cid,)).fetchone()
-        chat = _enrich_chat(conn, row, user["id"])
-        return {"chat": chat}
-    finally:
-        conn.close()
+        return {"chat": _enrich_chat(conn, row, user["id"])}
 
 
 @app.post("/api/chats/dm")
 def start_dm(req: StartDmReq, user=Depends(get_current_user)):
-    conn = get_conn()
-    if not conn.execute("SELECT id FROM users WHERE id=?", (req.user_id,)).fetchone():
-        conn.close()
-        raise HTTPException(status_code=404, detail="Пользователь не найден")
-    cid = _get_or_create_dm(conn, user["id"], req.user_id)
-    row = conn.execute("SELECT * FROM chats WHERE id=?", (cid,)).fetchone()
-    chat = _enrich_chat(conn, row, user["id"])
-    conn.close()
-    return {"chat": chat}
+    _assert_db_id(req.user_id, detail="Пользователь не найден")
+    with db_conn() as conn:
+        if not conn.execute("SELECT id FROM users WHERE id=?", (req.user_id,)).fetchone():
+            raise HTTPException(status_code=404, detail="Пользователь не найден")
+        if req.user_id != user["id"] and _is_blocked(conn, user["id"], req.user_id):
+            raise HTTPException(status_code=403, detail="Собеседник заблокирован")
+        cid = _get_or_create_dm(conn, user["id"], req.user_id)
+        row = conn.execute("SELECT * FROM chats WHERE id=?", (cid,)).fetchone()
+        return {"chat": _enrich_chat(conn, row, user["id"])}
 
 
 class CreateGroupReq(BaseModel):
@@ -2193,54 +2490,89 @@ async def create_group(req: CreateGroupReq, user=Depends(get_current_user)):
     title = req.title.strip()
     if not title:
         raise HTTPException(status_code=400, detail="Введите название")
+    raw_mids = list(dict.fromkeys(req.member_ids))[:100]
     now = int(time.time())
     linked_uid = user["id"] if (ctype == "channel" and req.link_to_profile) else None
-    conn = get_conn()
-    cur = conn.cursor()
-    cur.execute(
-        "INSERT INTO chats(type, title, description, avatar_url, theme, linked_user_id, created_by, created_at, updated_at) VALUES (?,?,?,?, 'obsidian',?,?,?,?)",
-        (ctype, title[:60], req.description.strip()[:200], "/assets/quki-logo.png", linked_uid, user["id"], now, now),
-    )
-    cid = cur.lastrowid
-    cur.execute("INSERT INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'owner',?)", (cid, user["id"], now))
-    all_members = [user["id"]]
-    for mid in set(req.member_ids):
-        if mid != user["id"]:
+    with db_conn() as conn:
+        valid_mids: List[int] = []
+        for mid in raw_mids:
+            if not isinstance(mid, int) or mid == user["id"] or mid < 1 or mid > MAX_SQLITE_ID:
+                continue
+            if not conn.execute("SELECT 1 FROM users WHERE id=?", (mid,)).fetchone():
+                raise HTTPException(status_code=404, detail=f"Пользователь {mid} не найден")
+            if _is_blocked(conn, user["id"], mid):
+                continue
+            valid_mids.append(mid)
+        cur = conn.cursor()
+        cur.execute(
+            "INSERT INTO chats(type, title, description, avatar_url, theme, linked_user_id, created_by, created_at, updated_at) VALUES (?,?,?,?, 'obsidian',?,?,?,?)",
+            (ctype, title[:60], req.description.strip()[:200], "/assets/quki-logo.png", linked_uid, user["id"], now, now),
+        )
+        cid = cur.lastrowid
+        cur.execute("INSERT INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'owner',?)", (cid, user["id"], now))
+        all_members = [user["id"]]
+        for mid in valid_mids:
             cur.execute("INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)", (cid, mid, now))
             all_members.append(mid)
-    cur.execute(
-        "INSERT INTO messages(chat_id, sender_id, kind, text, created_at) VALUES (?,?,'text',?,?)",
-        (cid, user["id"], f"{'Канал' if ctype == 'channel' else 'Группа'} «{title}» создана", now),
-    )
-    conn.commit()
-    row = conn.execute("SELECT * FROM chats WHERE id=?", (cid,)).fetchone()
-    chat = _enrich_chat(conn, row, user["id"])
-    conn.close()
+        cur.execute(
+            "INSERT INTO messages(chat_id, sender_id, kind, text, created_at) VALUES (?,?,'text',?,?)",
+            (cid, user["id"], f"{'Канал' if ctype == 'channel' else 'Группа'} «{title[:60]}» создана", now),
+        )
+        conn.commit()
+        row = conn.execute("SELECT * FROM chats WHERE id=?", (cid,)).fetchone()
+        chat = _enrich_chat(conn, row, user["id"])
     await hub.send_to_users(all_members, {"type": "chat:created", "chat_id": cid})
     return {"chat": chat}
 
 
 @app.post("/api/chats/{chat_id}/join")
 def join_channel(chat_id: int, user=Depends(get_current_user)):
-    conn = get_conn()
-    ch = conn.execute("SELECT * FROM chats WHERE id=? AND type='channel'", (chat_id,)).fetchone()
-    if not ch:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Канал не найден")
-    conn.execute(
-        "INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)",
-        (chat_id, user["id"], int(time.time())),
-    )
-    conn.commit()
-    chat = _enrich_chat(conn, ch, user["id"])
-    conn.close()
-    return {"chat": chat}
+    _assert_db_id(chat_id, detail="Канал не найден")
+    with db_conn() as conn:
+        ch = conn.execute("SELECT * FROM chats WHERE id=? AND type='channel'", (chat_id,)).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Канал не найден")
+        max_mid = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id=?", (chat_id,)).fetchone()[0]
+        conn.execute(
+            "INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, last_read_msg_id, joined_at) VALUES (?,?,'member',?,?)",
+            (chat_id, user["id"], max_mid, int(time.time())),
+        )
+        conn.commit()
+        return {"chat": _enrich_chat(conn, ch, user["id"])}
+
+
+@app.post("/api/chats/{chat_id}/leave")
+async def leave_chat(chat_id: int, user=Depends(get_current_user)):
+    _assert_db_id(chat_id, detail="Чат не найден")
+    with db_conn() as conn:
+        ch = conn.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
+        if not ch:
+            raise HTTPException(status_code=404, detail="Чат не найден")
+        if ch["type"] == "dm":
+            raise HTTPException(status_code=400, detail="Личный чат нельзя покинуть")
+        mem = _require_chat_member(conn, chat_id, user["id"])
+        conn.execute("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", (chat_id, user["id"]))
+        if ch["linked_user_id"] == user["id"]:
+            conn.execute("UPDATE chats SET linked_user_id=NULL WHERE id=?", (chat_id,))
+        remaining = conn.execute(
+            "SELECT user_id, role FROM chat_members WHERE chat_id=? ORDER BY joined_at ASC LIMIT 1",
+            (chat_id,),
+        ).fetchone()
+        if mem["role"] == "owner" and remaining:
+            conn.execute(
+                "UPDATE chat_members SET role='owner' WHERE chat_id=? AND user_id=?",
+                (chat_id, remaining["user_id"]),
+            )
+        conn.commit()
+        left_members = _chat_member_ids(conn, chat_id)
+    await hub.send_to_users(left_members, {"type": "chat:member_left", "chat_id": chat_id, "user_id": user["id"]})
+    return {"ok": True}
 
 
 @app.post("/api/chats/{chat_id}/link-profile")
 def toggle_link_channel_profile(chat_id: int, user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    _assert_db_id(chat_id, detail="Канал не найден")
+    with db_conn() as conn:
         ch = conn.execute("SELECT * FROM chats WHERE id=? AND type='channel'", (chat_id,)).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Канал не найден")
@@ -2252,9 +2584,8 @@ def toggle_link_channel_profile(chat_id: int, user=Depends(get_current_user)):
             conn.execute("UPDATE chats SET linked_user_id=NULL WHERE linked_user_id=?", (user["id"],))
         conn.execute("UPDATE chats SET linked_user_id=? WHERE id=?", (new_uid, chat_id))
         conn.commit()
-        return {"linked": new_uid is not None}
-    finally:
-        conn.close()
+        is_linked = new_uid is not None
+        return {"linked": is_linked, "linked_to_profile": is_linked}
 
 
 class ChatUpdateReq(BaseModel):
@@ -2265,30 +2596,35 @@ class ChatUpdateReq(BaseModel):
 
 @app.patch("/api/chats/{chat_id}")
 async def update_chat(chat_id: int, req: ChatUpdateReq, user=Depends(get_current_user)):
-    conn = get_conn()
+    _assert_db_id(chat_id, detail="Чат не найден")
     theme_event = None
-    try:
+    self_event = None
+    with db_conn() as conn:
         ch = conn.execute("SELECT type FROM chats WHERE id=?", (chat_id,)).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Чат не найден")
         mem = _require_chat_member(conn, chat_id, user["id"])
-        if req.theme in {"obsidian", "neon", "aurora", "sunset"}:
-            if ch["type"] == "channel" and mem["role"] not in {"owner", "admin"}:
-                raise HTTPException(status_code=403, detail="Тему канала могут менять только админы")
+        if req.theme is not None:
+            if req.theme not in {"obsidian", "neon", "aurora", "sunset"}:
+                raise HTTPException(status_code=400, detail="Неизвестная тема чата")
+            if ch["type"] in {"channel", "group"} and mem["role"] not in {"owner", "admin"}:
+                raise HTTPException(status_code=403, detail="Тему группы или канала могут менять только админы")
             conn.execute("UPDATE chats SET theme=? WHERE id=?", (req.theme, chat_id))
             member_ids = _chat_member_ids(conn, chat_id)
-            conn.commit()
             theme_event = (member_ids, {"type": "chat:theme", "chat_id": chat_id, "theme": req.theme})
         if req.pinned is not None:
             conn.execute("UPDATE chat_members SET pinned=? WHERE chat_id=? AND user_id=?", (1 if req.pinned else 0, chat_id, user["id"]))
-            conn.commit()
+            self_event = {"type": "chat:updated", "chat_id": chat_id, "pinned": bool(req.pinned)}
         if req.muted is not None:
             conn.execute("UPDATE chat_members SET muted=? WHERE chat_id=? AND user_id=?", (1 if req.muted else 0, chat_id, user["id"]))
-            conn.commit()
-    finally:
-        conn.close()
+            if self_event is None:
+                self_event = {"type": "chat:updated", "chat_id": chat_id}
+            self_event["muted"] = bool(req.muted)
+        conn.commit()
     if theme_event:
         await hub.send_to_users(theme_event[0], theme_event[1])
+    if self_event:
+        await hub.send_to_users([user["id"]], self_event)
     return {"ok": True}
 
 
@@ -2298,16 +2634,17 @@ class PinMsgReq(BaseModel):
 
 @app.post("/api/chats/{chat_id}/pin-message")
 async def pin_chat_message(chat_id: int, req: PinMsgReq, user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    _assert_db_id(chat_id, detail="Чат не найден")
+    with db_conn() as conn:
         ch = conn.execute("SELECT type FROM chats WHERE id=?", (chat_id,)).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Чат не найден")
         mem = _require_chat_member(conn, chat_id, user["id"])
-        if ch["type"] == "channel" and mem["role"] not in {"owner", "admin"}:
-            raise HTTPException(status_code=403, detail="Закреплять сообщения в канале могут только админы")
+        if ch["type"] in {"channel", "group"} and mem["role"] not in {"owner", "admin"}:
+            raise HTTPException(status_code=403, detail="Закреплять сообщения в группе или канале могут только админы")
         pinned_msg = None
         if req.message_id is not None:
+            _assert_db_id(req.message_id, detail="Сообщение не найдено")
             mrow = conn.execute(
                 "SELECT * FROM messages WHERE id=? AND chat_id=? AND is_deleted=0",
                 (req.message_id, chat_id),
@@ -2320,8 +2657,6 @@ async def pin_chat_message(chat_id: int, req: PinMsgReq, user=Depends(get_curren
             conn.execute("UPDATE chats SET pinned_msg_id=NULL WHERE id=?", (chat_id,))
         member_ids = _chat_member_ids(conn, chat_id)
         conn.commit()
-    finally:
-        conn.close()
     await hub.send_to_users(member_ids, {"type": "chat:pinned_msg", "chat_id": chat_id, "pinned_message": pinned_msg})
     return {"pinned_message": pinned_msg}
 
@@ -2329,39 +2664,41 @@ async def pin_chat_message(chat_id: int, req: PinMsgReq, user=Depends(get_curren
 @app.get("/api/chats/{chat_id}/messages")
 def get_messages(
     chat_id: int,
-    before_id: Optional[int] = Query(default=None),
+    before_id: Optional[int] = Query(default=None, ge=1),
     limit: int = Query(default=50, ge=1, le=100),
     q: str = Query(default=""),
     user=Depends(get_current_user),
 ):
-    conn = get_conn()
-    _require_chat_member(conn, chat_id, user["id"])
-    q_clean = q.strip().lower()
-    if q_clean:
-        rows = conn.execute(
-            "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 AND lower(text) LIKE ? ORDER BY id DESC LIMIT ?",
-            (chat_id, f"%{q_clean}%", limit),
-        ).fetchall()
-        has_more = False
-    elif before_id:
-        rows = conn.execute(
-            "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 AND id < ? ORDER BY id DESC LIMIT ?",
-            (chat_id, before_id, limit + 1),
-        ).fetchall()
-        has_more = len(rows) > limit
-        rows = rows[:limit]
-    else:
-        rows = conn.execute(
-            "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 ORDER BY id DESC LIMIT ?",
-            (chat_id, limit + 1),
-        ).fetchall()
-        has_more = len(rows) > limit
-        rows = rows[:limit]
+    _assert_db_id(chat_id, detail="Чат не найден")
+    if before_id is not None:
+        _assert_db_id(before_id, status_code=400, detail="Некорректный before_id")
+    with db_conn() as conn:
+        _require_chat_member(conn, chat_id, user["id"])
+        q_clean = _escape_like(q.strip().casefold())
+        if q_clean:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 AND u_lower(text) LIKE ? ESCAPE '\\' ORDER BY id DESC LIMIT ?",
+                (chat_id, f"%{q_clean}%", limit),
+            ).fetchall()
+            has_more = False
+        elif before_id is not None:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 AND id < ? ORDER BY id DESC LIMIT ?",
+                (chat_id, before_id, limit + 1),
+            ).fetchall()
+            has_more = len(rows) > limit
+            rows = rows[:limit]
+        else:
+            rows = conn.execute(
+                "SELECT * FROM messages WHERE chat_id=? AND is_deleted=0 ORDER BY id DESC LIMIT ?",
+                (chat_id, limit + 1),
+            ).fetchall()
+            has_more = len(rows) > limit
+            rows = rows[:limit]
 
-    rows = list(reversed(rows))
-    msgs = [_enrich_message(conn, r, user["id"]) for r in rows]
-    conn.close()
-    return {"messages": msgs, "has_more": has_more}
+        rows = list(reversed(rows))
+        msgs = [_enrich_message(conn, r, user["id"]) for r in rows]
+        return {"messages": msgs, "has_more": has_more}
 
 
 @app.delete("/api/chats/{chat_id}/messages")
@@ -2432,7 +2769,16 @@ async def send_message(
     actual_kind = kind
     if file and file.filename:
         is_secret = kind == "secret_image"
-        media_url, mtype = await _save_upload(file, "chat", private_secret=is_secret)
+        allowed = (
+            {"image"}
+            if is_secret
+            else {"video"}
+            if kind == "video_note"
+            else {"audio", "video"}
+            if kind == "voice"
+            else None
+        )
+        media_url, mtype = await _save_upload(file, "chat", private_secret=is_secret, allowed_types=allowed)
         if is_secret:
             actual_kind = "secret_image"
         elif kind == "video_note":
@@ -2448,6 +2794,15 @@ async def send_message(
 
     if actual_kind == "text" and not clean_text:
         raise HTTPException(status_code=400, detail="Пустое сообщение")
+    if actual_kind == "call" and not clean_text:
+        raise HTTPException(status_code=400, detail="Пустая запись о звонке")
+    if actual_kind == "shared_post":
+        if shared_post_id is None:
+            raise HTTPException(status_code=400, detail="Не указан shared_post_id")
+        _assert_db_id(shared_post_id, detail="Публикация не найдена")
+        with db_conn() as pconn:
+            if not pconn.execute("SELECT 1 FROM posts WHERE id=?", (shared_post_id,)).fetchone():
+                raise HTTPException(status_code=404, detail="Публикация не найдена")
 
     now = int(time.time())
     conn = get_conn()
@@ -2480,11 +2835,9 @@ class EditMsgReq(BaseModel):
 
 @app.patch("/api/messages/{message_id}")
 async def edit_message(message_id: int, req: EditMsgReq, user=Depends(get_current_user)):
+    _assert_db_id(message_id, detail="Сообщение не найдено")
     new_text = req.text.strip()[:4000]
-    if not new_text:
-        raise HTTPException(status_code=400, detail="Текст не может быть пустым")
-    conn = get_conn()
-    try:
+    with db_conn() as conn:
         msg = conn.execute("SELECT * FROM messages WHERE id=? AND is_deleted=0", (message_id,)).fetchone()
         if not msg:
             raise HTTPException(status_code=404, detail="Сообщение не найдено")
@@ -2493,12 +2846,12 @@ async def edit_message(message_id: int, req: EditMsgReq, user=Depends(get_curren
             raise HTTPException(status_code=403, detail="Можно редактировать только свои сообщения")
         if msg["kind"] not in {"text", "image", "video"}:
             raise HTTPException(status_code=400, detail="Этот тип сообщения нельзя редактировать")
+        if msg["kind"] == "text" and not new_text:
+            raise HTTPException(status_code=400, detail="Текст не может быть пустым")
         now = int(time.time())
         conn.execute("UPDATE messages SET text=?, edited_at=? WHERE id=?", (new_text, now, message_id))
         member_ids = _chat_member_ids(conn, msg["chat_id"])
         conn.commit()
-    finally:
-        conn.close()
     await hub.send_to_users(
         member_ids,
         {"type": "message:edited", "chat_id": msg["chat_id"], "message_id": message_id, "text": new_text, "edited_at": now},
@@ -2546,8 +2899,9 @@ class ForwardReq(BaseModel):
 
 @app.post("/api/messages/{message_id}/forward")
 async def forward_message(message_id: int, req: ForwardReq, user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    _assert_db_id(message_id, detail="Сообщение не найдено")
+    _assert_db_id(req.target_chat_id, detail="Чат не найден")
+    with db_conn() as conn:
         orig = conn.execute("SELECT * FROM messages WHERE id=? AND is_deleted=0", (message_id,)).fetchone()
         if not orig:
             raise HTTPException(status_code=404, detail="Сообщение не найдено")
@@ -2556,8 +2910,18 @@ async def forward_message(message_id: int, req: ForwardReq, user=Depends(get_cur
         target_chat = conn.execute("SELECT * FROM chats WHERE id=?", (req.target_chat_id,)).fetchone()
         if not target_chat or (target_chat["type"] == "channel" and target_mem["role"] not in {"owner", "admin"}):
             raise HTTPException(status_code=403, detail="Нельзя пересылать в этот чат")
+        if target_chat["type"] == "dm":
+            for peer_id in _chat_member_ids(conn, req.target_chat_id):
+                if peer_id != user["id"] and _is_blocked(conn, user["id"], peer_id):
+                    raise HTTPException(status_code=403, detail="Собеседник заблокирован")
         if orig["kind"] == "secret_image":
             raise HTTPException(status_code=400, detail="Секретные 1× фото нельзя пересылать")
+
+        fwd_story_id = orig["story_id"]
+        if fwd_story_id:
+            srow = conn.execute("SELECT close_friends_only FROM stories WHERE id=?", (fwd_story_id,)).fetchone()
+            if not srow or bool(srow["close_friends_only"]):
+                fwd_story_id = None
 
         orig_sender = conn.execute("SELECT display_name FROM users WHERE id=?", (orig["sender_id"],)).fetchone()
         fwd_name = orig["forwarded_from"] or (orig_sender["display_name"] if orig_sender else "Пользователь")
@@ -2575,7 +2939,7 @@ async def forward_message(message_id: int, req: ForwardReq, user=Depends(get_cur
                 orig["text"],
                 orig["media_url"],
                 orig["shared_post_id"],
-                orig["story_id"],
+                fwd_story_id,
                 orig["duration_sec"],
                 fwd_name,
                 now,
@@ -2588,8 +2952,6 @@ async def forward_message(message_id: int, req: ForwardReq, user=Depends(get_cur
         new_row = conn.execute("SELECT * FROM messages WHERE id=?", (new_id,)).fetchone()
         member_ids = _chat_member_ids(conn, req.target_chat_id)
         msg_data = _enrich_message(conn, new_row, user["id"])
-    finally:
-        conn.close()
     await hub.send_to_users(member_ids, {"type": "message:new", "chat_id": req.target_chat_id, "message": msg_data})
     return {"message": msg_data}
 
@@ -2617,33 +2979,32 @@ class ReactReq(BaseModel):
 
 @app.post("/api/messages/{message_id}/react")
 async def toggle_reaction(message_id: int, req: ReactReq, user=Depends(get_current_user)):
-    emoji = req.emoji.strip()[:8]
+    _assert_db_id(message_id, detail="Сообщение не найдено")
+    emoji = req.emoji.strip()[:16]
     if not emoji:
         raise HTTPException(status_code=400, detail="Пустая реакция")
-    conn = get_conn()
-    msg = conn.execute("SELECT chat_id FROM messages WHERE id=? AND is_deleted=0", (message_id,)).fetchone()
-    if not msg:
-        conn.close()
-        raise HTTPException(status_code=404, detail="Сообщение не найдено")
-    _require_chat_member(conn, msg["chat_id"], user["id"])
-    exists = conn.execute(
-        "SELECT 1 FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?",
-        (message_id, user["id"], emoji),
-    ).fetchone()
-    if exists:
-        conn.execute(
-            "DELETE FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?",
+    with db_conn() as conn:
+        msg = conn.execute("SELECT chat_id FROM messages WHERE id=? AND is_deleted=0", (message_id,)).fetchone()
+        if not msg:
+            raise HTTPException(status_code=404, detail="Сообщение не найдено")
+        _require_chat_member(conn, msg["chat_id"], user["id"])
+        exists = conn.execute(
+            "SELECT 1 FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?",
             (message_id, user["id"], emoji),
-        )
-    else:
-        conn.execute(
-            "INSERT INTO message_reactions(message_id, user_id, emoji, created_at) VALUES (?,?,?,?)",
-            (message_id, user["id"], emoji, int(time.time())),
-        )
-    conn.commit()
-    rx_rows = conn.execute("SELECT emoji, user_id FROM message_reactions WHERE message_id=?", (message_id,)).fetchall()
-    member_ids = _chat_member_ids(conn, msg["chat_id"])
-    conn.close()
+        ).fetchone()
+        if exists:
+            conn.execute(
+                "DELETE FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?",
+                (message_id, user["id"], emoji),
+            )
+        else:
+            conn.execute(
+                "INSERT OR IGNORE INTO message_reactions(message_id, user_id, emoji, created_at) VALUES (?,?,?,?)",
+                (message_id, user["id"], emoji, int(time.time())),
+            )
+        conn.commit()
+        rx_rows = conn.execute("SELECT emoji, user_id FROM message_reactions WHERE message_id=?", (message_id,)).fetchall()
+        member_ids = _chat_member_ids(conn, msg["chat_id"])
 
     rx_map: Dict[str, List[int]] = {}
     for r in rx_rows:
@@ -2655,18 +3016,21 @@ async def toggle_reaction(message_id: int, req: ReactReq, user=Depends(get_curre
 
 @app.post("/api/messages/{message_id}/burn")
 async def burn_secret_message(message_id: int, user=Depends(get_current_user)):
-    conn = get_conn()
-    try:
+    _assert_db_id(message_id, detail="Секретное фото не найдено")
+    with db_conn() as conn:
         msg = conn.execute("SELECT * FROM messages WHERE id=? AND is_deleted=0", (message_id,)).fetchone()
         if not msg or msg["kind"] != "secret_image":
             raise HTTPException(status_code=404, detail="Секретное фото не найдено")
         _require_chat_member(conn, msg["chat_id"], user["id"])
+        member_ids = _chat_member_ids(conn, msg["chat_id"])
+        is_saved_chat = len(member_ids) == 1
+        if not is_saved_chat and msg["sender_id"] == user["id"]:
+            raise HTTPException(status_code=403, detail="Одноразовое фото может открыть только получатель")
 
         if msg["is_burned"]:
             return {"media_url": "", "burned": True}
 
         raw_url = msg["media_url"] or ""
-        # Atomically claim the single-view burn BEFORE reading or serving the secret file!
         cur = conn.cursor()
         cur.execute(
             "UPDATE messages SET is_burned=1, media_url='' WHERE id=? AND is_burned=0 AND kind='secret_image' AND is_deleted=0",
@@ -2675,9 +3039,6 @@ async def burn_secret_message(message_id: int, user=Depends(get_current_user)):
         conn.commit()
         if cur.rowcount != 1:
             return {"media_url": "", "burned": True}
-        member_ids = _chat_member_ids(conn, msg["chat_id"])
-    finally:
-        conn.close()
 
     returned_url = raw_url
     if raw_url.startswith("secret://"):
@@ -2700,19 +3061,54 @@ async def burn_secret_message(message_id: int, user=Depends(get_current_user)):
 
 
 # -------------------- WebSocket Endpoint (Realtime + WebRTC Calls + Watch Together) --------------------
+def _parse_safe_int(value) -> Optional[int]:
+    if isinstance(value, bool) or value is None:
+        return None
+    try:
+        iv = int(value)
+    except (TypeError, ValueError):
+        return None
+    if iv < 1 or iv > MAX_SQLITE_ID:
+        return None
+    return iv
+
+
+def _is_ws_origin_allowed(ws: WebSocket) -> bool:
+    origin = (ws.headers.get("origin") or "").strip().rstrip("/")
+    if not origin:
+        return True
+    if origin in _cors_origins:
+        return True
+    try:
+        parsed_origin = urlparse(origin)
+        ws_host = (ws.headers.get("host") or "").strip().lower()
+        return bool(parsed_origin.netloc and parsed_origin.netloc.lower() == ws_host)
+    except Exception:
+        return False
+
+
 @app.websocket("/ws")
 async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
+    if not _is_ws_origin_allowed(ws):
+        await ws.accept()
+        await ws.close(code=4003)
+        return
+
     payload = verify_token(token)
     if not payload:
+        await ws.accept()
         await ws.close(code=4001)
         return
     uid = payload["uid"]
-    conn_check = get_conn()
-    try:
-        exists = conn_check.execute("SELECT 1 FROM users WHERE id=?", (uid,)).fetchone() is not None
-    finally:
-        conn_check.close()
-    if not exists:
+    with db_conn() as conn_check:
+        urow = conn_check.execute("SELECT username, token_version, created_at FROM users WHERE id=?", (uid,)).fetchone()
+    if (
+        not urow
+        or (payload.get("u") is not None and payload.get("u") != urow["username"])
+        or int(payload.get("tv", 0)) != int(_row_get(urow, "token_version", 0) or 0)
+        or ("iat" in payload and int(payload["iat"]) < int(urow["created_at"]))
+    ):
+        await ws.accept()
         await ws.close(code=4001)
         return
 
@@ -2731,153 +3127,159 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
             ev_type = data.get("type")
 
             if ev_type == "typing":
-                chat_id = data.get("chat_id")
+                cid = _parse_safe_int(data.get("chat_id"))
                 is_typing = bool(data.get("is_typing"))
-                if chat_id:
-                    try:
-                        cid = int(chat_id)
-                    except Exception:
-                        continue
-                    conn = get_conn()
-                    try:
-                        if conn.execute("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?", (cid, uid)).fetchone():
-                            mids = [m for m in _chat_member_ids(conn, cid) if m != uid]
-                            u = conn.execute("SELECT display_name FROM users WHERE id=?", (uid,)).fetchone()
-                        else:
-                            mids = None
-                            u = None
-                    finally:
-                        conn.close()
+                if cid:
+                    def _typing_lookup():
+                        with db_conn() as conn:
+                            if conn.execute("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?", (cid, uid)).fetchone():
+                                mids = [m for m in _chat_member_ids(conn, cid) if m != uid]
+                                u = conn.execute("SELECT display_name FROM users WHERE id=?", (uid,)).fetchone()
+                                return mids, (u["display_name"] if u else "")
+                            return None, ""
+                    mids, dname = await asyncio.to_thread(_typing_lookup)
                     if mids is not None:
                         await hub.send_to_users(mids, {
                             "type": "typing",
                             "chat_id": cid,
                             "user_id": uid,
-                            "display_name": u["display_name"] if u else "",
+                            "display_name": dname,
                             "is_typing": is_typing,
                         })
 
-            elif ev_type == "call:pcm":
-                target_uid = data.get("target_user_id")
-                pcm = data.get("d")
-                if target_uid and isinstance(pcm, str) and len(pcm) <= 32000:
-                    await hub.send_to_users([int(target_uid)], {
-                        "type": "call:pcm",
-                        "from_user_id": uid,
-                        "d": pcm,
-                        "sr": data.get("sr", 24000),
-                    })
+            elif ev_type in {"call:pcm", "call:vframe", "call:vack", "call:vstate", "call:reoffer", "call:reanswer", "call:ice"}:
+                tid_int = _parse_safe_int(data.get("target_user_id"))
+                if not tid_int or tid_int == uid:
+                    continue
+                pair_key = frozenset((uid, tid_int))
+                if pair_key not in hub.active_calls:
+                    continue
+                def _is_pair_blocked():
+                    with db_conn() as conn:
+                        return _is_blocked(conn, uid, tid_int)
+                if await asyncio.to_thread(_is_pair_blocked):
+                    hub.active_calls.pop(pair_key, None)
+                    continue
 
-            elif ev_type == "call:vframe":
-                target_uid = data.get("target_user_id")
-                frame_data = data.get("d")
-                if target_uid and isinstance(frame_data, str) and len(frame_data) <= 120000:
-                    await hub.send_to_users([int(target_uid)], {
-                        "type": "call:vframe",
-                        "from_user_id": uid,
-                        "d": frame_data,
-                    })
-
-            elif ev_type == "call:vack":
-                target_uid = data.get("target_user_id")
-                if target_uid:
-                    await hub.send_to_users([int(target_uid)], {
-                        "type": "call:vack",
-                        "from_user_id": uid,
-                    })
-
-            elif ev_type == "call:vstate":
-                target_uid = data.get("target_user_id")
-                if target_uid:
-                    await hub.send_to_users([int(target_uid)], {
+                if ev_type == "call:pcm":
+                    pcm = data.get("d")
+                    if isinstance(pcm, str) and len(pcm) <= 32000:
+                        sr = data.get("sr", 24000)
+                        safe_sr = int(sr) if isinstance(sr, (int, float)) and math.isfinite(float(sr)) else 24000
+                        await hub.send_to_users([tid_int], {
+                            "type": "call:pcm",
+                            "from_user_id": uid,
+                            "d": pcm,
+                            "sr": safe_sr,
+                        })
+                elif ev_type == "call:vframe":
+                    frame_data = data.get("d")
+                    if isinstance(frame_data, str) and len(frame_data) <= 120000 and frame_data.startswith(("data:image/webp;base64,", "data:image/jpeg;base64,", "data:image/png;base64,")):
+                        await hub.send_to_users([tid_int], {
+                            "type": "call:vframe",
+                            "from_user_id": uid,
+                            "d": frame_data,
+                        })
+                elif ev_type == "call:vack":
+                    await hub.send_to_users([tid_int], {"type": "call:vack", "from_user_id": uid})
+                elif ev_type == "call:vstate":
+                    await hub.send_to_users([tid_int], {
                         "type": "call:vstate",
                         "from_user_id": uid,
                         "video_on": bool(data.get("video_on", False)),
                     })
-
-            elif ev_type in {"call:reoffer", "call:reanswer"}:
-                target_uid = data.get("target_user_id")
-                if target_uid:
+                elif ev_type in {"call:reoffer", "call:reanswer"}:
                     out = {"type": ev_type, "from_user_id": uid}
                     if "offer" in data:
                         out["offer"] = data["offer"]
                     if "answer" in data:
                         out["answer"] = data["answer"]
-                    await hub.send_to_users([int(target_uid)], out)
-
-            elif ev_type == "call:ice":
-                target_uid = data.get("target_user_id")
-                if target_uid and data.get("candidate") and len(raw) <= 8192:
-                    await hub.send_to_users([int(target_uid)], {
-                        "type": "call:ice",
-                        "from_user_id": uid,
-                        "candidate": data["candidate"],
-                    })
+                    await hub.send_to_users([tid_int], out)
+                elif ev_type == "call:ice":
+                    if data.get("candidate") and len(raw) <= 8192:
+                        await hub.send_to_users([tid_int], {
+                            "type": "call:ice",
+                            "from_user_id": uid,
+                            "candidate": data["candidate"],
+                        })
 
             elif ev_type in {"call:offer", "call:answer", "call:reject", "call:end"}:
-                target_uid = data.get("target_user_id")
-                if target_uid:
-                    tid_int = int(target_uid)
-                    conn = get_conn()
-                    blocked = False
-                    try:
+                tid_int = _parse_safe_int(data.get("target_user_id"))
+                if not tid_int or tid_int == uid:
+                    continue
+                pair_key = frozenset((uid, tid_int))
+
+                def _call_lookup():
+                    with db_conn() as conn:
                         u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-                        if ev_type == "call:offer":
-                            blocked = _is_blocked(conn, uid, tid_int)
-                    finally:
-                        conn.close()
-                    if blocked:
+                        blocked_flag = _is_blocked(conn, uid, tid_int)
+                        brief = _user_brief(u, tid_int, conn) if u else None
+                        return blocked_flag, brief
+
+                blocked, from_brief = await asyncio.to_thread(_call_lookup)
+                if blocked:
+                    if ev_type == "call:offer":
                         await hub.send_to_users([uid], {"type": "call:reject", "from_user_id": tid_int, "reason": "blocked"})
+                    hub.active_calls.pop(pair_key, None)
+                    continue
+
+                if ev_type == "call:offer":
+                    hub.active_calls[pair_key] = {"caller": uid, "callee": tid_int, "status": "ringing", "updated_at": time.time()}
+                elif ev_type == "call:answer":
+                    if pair_key not in hub.active_calls:
                         continue
-                    out = {
-                        "type": ev_type,
-                        "from_user_id": uid,
-                        "from_user": _user_brief(u, tid_int) if u else None,
-                    }
-                    if "video" in data:
-                        out["video"] = bool(data["video"])
-                    if "offer" in data:
-                        out["offer"] = data["offer"]
-                    if "answer" in data:
-                        out["answer"] = data["answer"]
-                    if "reason" in data and isinstance(data["reason"], str):
-                        out["reason"] = data["reason"][:32]
-                    await hub.send_to_users([tid_int], out)
+                    hub.active_calls[pair_key]["status"] = "active"
+                    hub.active_calls[pair_key]["updated_at"] = time.time()
+                    await hub.send_to_users([uid], {"type": "call:answered_elsewhere", "from_user_id": tid_int}, exclude_ws=ws)
+                elif ev_type in {"call:reject", "call:end"}:
+                    hub.active_calls.pop(pair_key, None)
+                    if ev_type == "call:reject":
+                        await hub.send_to_users([uid], {"type": "call:answered_elsewhere", "from_user_id": tid_int}, exclude_ws=ws)
+
+                out = {
+                    "type": ev_type,
+                    "from_user_id": uid,
+                    "from_user": from_brief,
+                }
+                if "video" in data:
+                    out["video"] = bool(data["video"])
+                if "offer" in data:
+                    out["offer"] = data["offer"]
+                if "answer" in data:
+                    out["answer"] = data["answer"]
+                if "reason" in data and isinstance(data["reason"], str):
+                    out["reason"] = data["reason"][:32]
+                await hub.send_to_users([tid_int], out)
 
             elif ev_type in {"watch:start", "watch:sync", "watch:react", "watch:end"}:
-                chat_id = data.get("chat_id")
-                if chat_id:
-                    try:
-                        cid = int(chat_id)
-                    except Exception:
-                        continue
-                    conn = get_conn()
-                    try:
-                        mem = conn.execute("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?", (cid, uid)).fetchone()
-                        ch = conn.execute("SELECT type FROM chats WHERE id=?", (cid,)).fetchone()
-                        if mem and ch and not (ch["type"] == "channel" and mem["role"] not in {"owner", "admin"}):
-                            mids = [m for m in _chat_member_ids(conn, cid) if m != uid]
-                            u = conn.execute("SELECT display_name FROM users WHERE id=?", (uid,)).fetchone()
-                        else:
-                            mids = None
-                            u = None
-                    finally:
-                        conn.close()
+                cid = _parse_safe_int(data.get("chat_id"))
+                if cid:
+                    def _watch_lookup():
+                        with db_conn() as conn:
+                            mem = conn.execute("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?", (cid, uid)).fetchone()
+                            ch = conn.execute("SELECT type FROM chats WHERE id=?", (cid,)).fetchone()
+                            if mem and ch and not (ch["type"] == "channel" and mem["role"] not in {"owner", "admin"}):
+                                mids = [m for m in _chat_member_ids(conn, cid) if m != uid]
+                                u = conn.execute("SELECT display_name FROM users WHERE id=?", (uid,)).fetchone()
+                                return mids, (u["display_name"] if u else "")
+                            return None, ""
+                    mids, dname = await asyncio.to_thread(_watch_lookup)
                     if mids is not None:
                         out = {
                             "type": ev_type,
                             "chat_id": cid,
                             "from_user_id": uid,
-                            "from_name": u["display_name"] if u else "",
+                            "from_name": dname,
                         }
-                        if isinstance(data.get("index"), int):
+                        if isinstance(data.get("index"), int) and not isinstance(data.get("index"), bool):
                             out["index"] = data["index"]
-                        if isinstance(data.get("post_id"), int):
+                        if isinstance(data.get("post_id"), int) and not isinstance(data.get("post_id"), bool):
                             out["post_id"] = data["post_id"]
                         if isinstance(data.get("paused"), bool):
                             out["paused"] = data["paused"]
-                        if isinstance(data.get("time"), (int, float)):
-                            out["time"] = float(data["time"])
+                        tval = data.get("time")
+                        if isinstance(tval, (int, float)) and not isinstance(tval, bool) and math.isfinite(float(tval)):
+                            out["time"] = max(0.0, float(tval))
                         if isinstance(data.get("emoji"), str):
                             out["emoji"] = data["emoji"][:12]
                         await hub.send_to_users(mids, out)
@@ -2890,29 +3292,35 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
         await hub.disconnect(uid, ws)
 
 
-# -------------------- Static & SPA Routes --------------------
+# -------------------- Static & SPA Routes (legacy web/ disconnected) --------------------
 app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
 if (DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
-else:
+elif ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
 
 
 @app.get("/manifest.json")
 def manifest():
     p = DIST_DIR / "manifest.json"
-    return FileResponse(p if p.exists() else WEB_DIR / "manifest.json")
+    if not p.exists():
+        raise HTTPException(status_code=503, detail="Frontend not built. Run: cd client && npm run build")
+    return FileResponse(p)
 
 
 @app.get("/")
 def index():
     p = DIST_DIR / "index.html"
-    return FileResponse(p if p.exists() else WEB_DIR / "index.html")
+    if not p.exists():
+        return PlainTextResponse("Frontend not built. Run: cd client && npm run build", status_code=503)
+    return FileResponse(p)
 
 
 @app.get("/{full_path:path}")
 def spa_fallback(full_path: str):
-    if full_path.startswith(("api/", "ws", "uploads/", "assets/")):
+    if full_path in {"api", "ws"} or full_path.startswith(("api/", "ws/", "uploads/", "assets/")):
         raise HTTPException(status_code=404, detail="Not found")
     p = DIST_DIR / "index.html"
-    return FileResponse(p if p.exists() else WEB_DIR / "index.html")
+    if not p.exists():
+        return PlainTextResponse("Frontend not built. Run: cd client && npm run build", status_code=503)
+    return FileResponse(p)

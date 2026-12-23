@@ -266,16 +266,31 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
           </div>
         </div>
 
-        {/* Left / Right Tap Zones + Hold to Pause (without accidental skip on release!) */}
+        {/* Left / Right Tap Zones + Hold to Pause (only unpause if user actually held pointer!) */}
         <div
           className="relative z-10 flex-1 flex select-none"
           onPointerDown={() => {
             pointerDownAt.current = Date.now();
             setPaused(true);
           }}
-          onPointerUp={() => setPaused(false)}
-          onPointerCancel={() => setPaused(false)}
-          onPointerLeave={() => setPaused(false)}
+          onPointerUp={() => {
+            if (pointerDownAt.current > 0) {
+              pointerDownAt.current = 0;
+              setPaused(false);
+            }
+          }}
+          onPointerCancel={() => {
+            if (pointerDownAt.current > 0) {
+              pointerDownAt.current = 0;
+              setPaused(false);
+            }
+          }}
+          onPointerLeave={() => {
+            if (pointerDownAt.current > 0) {
+              pointerDownAt.current = 0;
+              setPaused(false);
+            }
+          }}
         >
           <button
             type="button"

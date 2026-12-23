@@ -5,6 +5,14 @@ __pycache__/
 *.pyc
 .DS_Store
 Thumbs.db
+*.log
+*.tsbuildinfo
+
+# Secrets & env files
+.env
+.env.*
+!.env.example
+.quki_secret
 
 # Node / Vite
 client/node_modules/
@@ -12,9 +20,10 @@ client/dist/
 
 # Local SQLite database & secret media
 data/
+*.db
+*.db-wal
+*.db-shm
 
 # User-generated uploads (keep uploads/seed/ tracked for demo media)
-uploads/avatars/
-uploads/posts/
-uploads/stories/
-uploads/chat/
+uploads/*
+!uploads/seed/

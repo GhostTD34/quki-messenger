@@ -343,7 +343,6 @@ const VideoCircleBubble: React.FC<{
       <video
         ref={vidRef}
         src={url}
-        autoPlay
         loop
         muted={muted}
         playsInline
@@ -366,7 +365,7 @@ const VideoCircleBubble: React.FC<{
           cy="106"
           r={radius}
           fill="none"
-          stroke="rgba(51, 144, 236, 0.9)"
+          stroke="rgb(var(--tg-accent) / 0.9)"
           strokeWidth="3"
           strokeDasharray={circ}
           strokeDashoffset={circ - (circ * progress) / 100}
@@ -737,6 +736,9 @@ export const ChatWindow: React.FC<Props> = ({
   };
 
   const stageAttachment = (file: File) => {
+    if (!file.type.startsWith('image/') && !file.type.startsWith('video/')) {
+      return onToast('Поддерживаются только фото и видео');
+    }
     if (file.size > 20 * 1024 * 1024) {
       return onToast('Файл слишком большой (максимум 20 МБ)');
     }
@@ -751,23 +753,27 @@ export const ChatWindow: React.FC<Props> = ({
 
     if (pendingMedia && !editingMsg) {
       const { file, isVideo } = pendingMedia;
+      const savedReply = replyTo;
+      const savedText = text;
       const kind = secretMode && !isVideo ? 'secret_image' : isVideo ? 'video' : 'image';
       const fd = new FormData();
       fd.append('file', file);
       fd.append('kind', kind);
       if (trimmed) fd.append('text', trimmed);
       if (replyTo) fd.append('reply_to_id', String(replyTo.id));
-      clearPendingMedia();
-      setText('');
-      setDraft(chat.id, '');
-      onDraftChange?.(chat.id, '');
-      setReplyTo(null);
-      setSecretMode(false);
       socket.send({ type: 'typing', chat_id: chat.id, is_typing: false });
       try {
         await api(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
+        clearPendingMedia();
+        setText('');
+        setDraft(chat.id, '');
+        onDraftChange?.(chat.id, '');
+        setReplyTo(null);
+        setSecretMode(false);
         playMessageSent();
       } catch (err: any) {
+        setText(savedText);
+        setReplyTo(savedReply);
         onToast(err.message);
       }
       return;
@@ -777,16 +783,18 @@ export const ChatWindow: React.FC<Props> = ({
 
     if (editingMsg) {
       const targetId = editingMsg.id;
-      setEditingMsg(null);
-      setText('');
       try {
         await api(`/api/messages/${targetId}`, { method: 'PATCH', json: { text: trimmed } });
+        setEditingMsg(null);
+        setText(getDraft(chat.id));
       } catch (err: any) {
         onToast(err.message);
       }
       return;
     }
 
+    const savedReply = replyTo;
+    const savedText = text;
     setText('');
     setDraft(chat.id, '');
     onDraftChange?.(chat.id, '');
@@ -800,6 +808,10 @@ export const ChatWindow: React.FC<Props> = ({
       await api(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
       playMessageSent();
     } catch (err: any) {
+      setText(savedText);
+      setDraft(chat.id, savedText);
+      onDraftChange?.(chat.id, savedText);
+      setReplyTo(savedReply);
       onToast(err.message);
     }
   };
@@ -1436,16 +1448,32 @@ export const ChatWindow: React.FC<Props> = ({
                       </div>
                     )}
 
-                    {/* Video Circle renders directly as sleek round bubble */}
+                    {/* Video Circle renders directly as sleek round bubble + action button */}
                     {isVideoCircle ? (
-                      <div className="relative">
-                        <VideoCircleBubble
-                          url={m.media_url}
-                          duration={m.duration_sec}
-                          createdAt={m.created_at}
-                          isOut={isOut}
-                          isRead={m.is_read}
-                        />
+                      <div className="relative flex flex-col items-end gap-1">
+                        <div className="flex items-center gap-1.5">
+                          {(isOwn || ['owner', 'admin'].includes(chat.role)) && (
+                            <button
+                              type="button"
+                              aria-label="Удалить видеосообщение"
+                              title="Удалить видеосообщение"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                deleteMsg(m.id);
+                              }}
+                              className="w-8 h-8 rounded-full glass-btn flex items-center justify-center text-rose-500 hover:bg-tg-hover"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                          <VideoCircleBubble
+                            url={m.media_url}
+                            duration={m.duration_sec}
+                            createdAt={m.created_at}
+                            isOut={isOut}
+                            isRead={m.is_read}
+                          />
+                        </div>
                       </div>
                     ) : (
                       /* Liquid Glass Telegram Bubble (zero-blur specular glass for 60fps scroll) */
@@ -1467,13 +1495,13 @@ export const ChatWindow: React.FC<Props> = ({
                             : 'glass-bubble-in text-tg-text'
                         }`}
                       >
-                        {/* Floating Liquid Glass Action Pill (mounted on demand for 60fps scroll) */}
+                        {/* Floating Liquid Glass Action Pill (clamped & wrapping safely on mobile) */}
                         {isActionOpen && (
                           <div
                             onClick={(e) => e.stopPropagation()}
                             className={`absolute ${pillPosition} ${
                               isOut ? 'right-0' : 'left-0'
-                            } z-20 flex items-center gap-0.5 glass-popover rounded-full px-1.5 py-1`}
+                            } z-20 flex flex-wrap items-center gap-0.5 max-w-[calc(100vw-32px)] glass-popover rounded-2xl px-1.5 py-1`}
                           >
                             {canSend && (
                               <button
@@ -1626,12 +1654,12 @@ export const ChatWindow: React.FC<Props> = ({
                               backgroundColor: isOut
                                 ? 'var(--tg-quote-out-bg)'
                                 : 'var(--tg-quote-in-bg)',
-                              borderLeftColor: isOut ? 'var(--tg-quote-out-border)' : '#3390EC',
+                              borderLeftColor: isOut ? 'var(--tg-quote-out-border)' : 'rgb(var(--tg-accent))',
                             }}
                             className="border-l-2 rounded-r-md px-2 py-1 mb-1.5 text-[12px]"
                           >
                             <div
-                              style={{ color: isOut ? 'var(--tg-quote-out-name)' : '#3390EC' }}
+                              style={{ color: isOut ? 'var(--tg-quote-out-name)' : 'rgb(var(--tg-accent))' }}
                               className="font-semibold leading-tight"
                             >
                               {m.reply_to.sender_name}
@@ -1733,14 +1761,14 @@ export const ChatWindow: React.FC<Props> = ({
                           </div>
                         )}
 
-                        {/* Secret 1-time photo */}
+                        {/* Secret 1-time photo (sender cannot burn their own photo in DMs/groups) */}
                         {m.kind === 'secret_image' && (
                           <button
                             type="button"
-                            disabled={m.is_burned}
+                            disabled={m.is_burned || (isOwn && !chat.is_saved)}
                             onClick={(e) => {
                               e.stopPropagation();
-                              if (!m.is_burned) onBurnPhoto(m.id);
+                              if (!m.is_burned && !(isOwn && !chat.is_saved)) onBurnPhoto(m.id);
                             }}
                             style={{
                               backgroundColor: isOut
@@ -1748,7 +1776,9 @@ export const ChatWindow: React.FC<Props> = ({
                                 : 'var(--tg-quote-in-bg)',
                             }}
                             className={`w-[228px] p-3 rounded-xl flex items-center gap-3 text-left mb-1 transition-opacity ${
-                              m.is_burned ? 'opacity-55 cursor-default' : 'hover:opacity-90'
+                              m.is_burned || (isOwn && !chat.is_saved)
+                                ? 'opacity-65 cursor-default'
+                                : 'hover:opacity-90'
                             }`}
                           >
                             <div className="w-9 h-9 rounded-full bg-black/10 dark:bg-white/10 flex items-center justify-center shrink-0">
@@ -1870,6 +1900,7 @@ export const ChatWindow: React.FC<Props> = ({
                                 <>
                                   <RichText
                                     text={m.text}
+                                    inverted={isOut}
                                     onMentionClick={onOpenProfile}
                                     onHashtagClick={onHashtagClick}
                                   />
@@ -2075,7 +2106,7 @@ export const ChatWindow: React.FC<Props> = ({
                   onClick={() => {
                     setReplyTo(null);
                     setEditingMsg(null);
-                    if (editingMsg) setText('');
+                    if (editingMsg) setText(getDraft(chat.id));
                   }}
                   className="text-tg-muted hover:text-tg-text p-1"
                 >

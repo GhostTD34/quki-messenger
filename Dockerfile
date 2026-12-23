@@ -19,16 +19,17 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY server/ ./server/
 COPY uploads/seed/ ./uploads/seed/
-COPY web/manifest.json ./web/manifest.json
-COPY web/assets/ ./web/assets/
 COPY --from=frontend-builder /app/client/dist ./client/dist
 
 RUN mkdir -p /app/data /app/uploads/avatars /app/uploads/posts /app/uploads/stories /app/uploads/chat \
     && adduser --disabled-password --gecos "" quki \
-    && chown -R quki:quki /app
+    && chown -R quki:quki /app/data /app/uploads
 
 USER quki
 
 EXPOSE 8000
 
-CMD ["sh", "-c", "uvicorn server.main:app --host 0.0.0.0 --port ${PORT:-8000} --ws-max-size 262144 --proxy-headers --forwarded-allow-ips='*'"]
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
+    CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)" || exit 1
+
+CMD ["sh", "-c", "exec uvicorn server.main:app --workers 1 --host 0.0.0.0 --port ${PORT:-8000} --ws-max-size 524288 --proxy-headers"]

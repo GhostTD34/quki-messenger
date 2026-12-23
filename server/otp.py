@@ -12,6 +12,40 @@ from typing import Tuple
 
 USERNAME_RE = re.compile(r"^[a-z][a-z0-9]{4,31}$")
 EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]{2,}$")
+RESERVED_USERNAMES = {"qukidev", "admin", "administrator", "support", "system", "quki"}
+
+_ENV_LOADED = False
+
+
+def load_dotenv() -> None:
+    """Load KEY=VALUE pairs from project-root .env into os.environ without extra deps."""
+    global _ENV_LOADED
+    if _ENV_LOADED:
+        return
+    _ENV_LOADED = True
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.exists():
+        return
+    try:
+        for raw_line in env_path.read_text(encoding="utf-8").splitlines():
+            line = raw_line.strip()
+            if not line or line.startswith("#") or "=" not in line:
+                continue
+            if line.startswith("export "):
+                line = line[7:].strip()
+            key, val = line.split("=", 1)
+            key = key.strip()
+            val = val.strip()
+            if not key or not re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", key):
+                continue
+            if len(val) >= 2 and val[0] == val[-1] and val[0] in {"'", '"'}:
+                val = val[1:-1]
+            os.environ.setdefault(key, val)
+    except Exception:
+        pass
+
+
+load_dotenv()
 
 _AVATAR_GRADIENTS = [
     ("#3390EC", "#6D28D9"),
@@ -25,7 +59,7 @@ _AVATAR_GRADIENTS = [
 
 def normalize_phone(raw: str) -> str:
     s = (raw or "").strip()
-    digits = re.sub(r"\D", "", s)
+    digits = re.sub(r"[^0-9]", "", s)
     if not digits:
         return ""
     if s.startswith("+"):
@@ -39,7 +73,7 @@ def is_valid_phone(phone: str) -> bool:
     if not phone.startswith("+"):
         return False
     digits = phone[1:]
-    return digits.isdigit() and 10 <= len(digits) <= 15
+    return bool(digits) and all("0" <= c <= "9" for c in digits) and 10 <= len(digits) <= 15
 
 
 def normalize_email(raw: str) -> str:
@@ -66,6 +100,8 @@ def username_error(username: str) -> str:
         return "Должен начинаться с английской буквы (a–z)"
     if not all(("a" <= c <= "z") or ("0" <= c <= "9") for c in username):
         return "Только английские буквы и цифры, без точек и символов"
+    if username in RESERVED_USERNAMES:
+        return "Этот юзернейм зарезервирован"
     if not USERNAME_RE.match(username):
         return "Только английские буквы и цифры (5–32 символа)"
     return ""
@@ -102,6 +138,8 @@ def _send_smtp_email(to_email: str, code: str, purpose: str) -> bool:
     host = (os.environ.get("QUKI_SMTP_HOST") or "").strip()
     user = (os.environ.get("QUKI_SMTP_USER") or "").strip()
     password = os.environ.get("QUKI_SMTP_PASSWORD") or ""
+    if host.lower().endswith("gmail.com"):
+        password = password.replace(" ", "")
     if not (host and user and password):
         return False
 
@@ -156,24 +194,132 @@ def _send_sms_webhook(phone: str, code: str, purpose: str) -> bool:
         return 200 <= resp.status < 300
 
 
-def send_otp(channel: str, target: str, code: str, purpose: str) -> Tuple[str, bool]:
-    """Send OTP via configured provider. Returns (mode, delivered_externally)."""
-    if channel == "email":
-        try:
-            if _send_smtp_email(target, code, purpose):
-                return "smtp", True
-        except Exception as exc:
-            print(f"[Quki OTP] SMTP error for {target}: {exc}", flush=True)
-    elif channel == "phone":
-        try:
-            if _send_sms_webhook(target, code, purpose):
-                return "sms", True
-        except Exception as exc:
-            print(f"[Quki OTP] SMS webhook error for {target}: {exc}", flush=True)
+def _send_resend_email(to_email: str, code: str, purpose: str) -> bool:
+    api_key = (os.environ.get("QUKI_RESEND_API_KEY") or "").strip()
+    if not api_key:
+        return False
+    from_addr = (
+        os.environ.get("QUKI_EMAIL_FROM")
+        or os.environ.get("QUKI_SMTP_FROM")
+        or "Quki <onboarding@resend.dev>"
+    ).strip()
+    label = _purpose_label(purpose)
+    body = json.dumps(
+        {
+            "from": from_addr,
+            "to": [to_email],
+            "subject": f"Код Quki: {code}",
+            "text": (
+                f"Ваш код для {label} в Quki: {code}\n\n"
+                f"Код действует 10 минут. Никому его не сообщайте."
+            ),
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.resend.com/emails",
+        data=body,
+        headers={
+            "Authorization": f"Bearer {api_key}",
+            "Content-Type": "application/json",
+            "User-Agent": "QukiMessenger/3.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return 200 <= resp.status < 300
 
-    # Fallback dev mode when external providers aren't configured
-    print(f"[Quki OTP DEV] purpose={purpose} channel={channel} target={target} code={code}", flush=True)
-    return "dev", False
+
+def _send_brevo_email(to_email: str, code: str, purpose: str) -> bool:
+    api_key = (os.environ.get("QUKI_BREVO_API_KEY") or "").strip()
+    if not api_key:
+        return False
+    raw_from = (os.environ.get("QUKI_EMAIL_FROM") or os.environ.get("QUKI_SMTP_FROM") or "").strip()
+    if not raw_from:
+        return False
+    sender_name = "Quki"
+    sender_email = raw_from
+    m = re.match(r"^(.*)<([^>]+)>$", raw_from)
+    if m:
+        sender_name = m.group(1).strip().strip('"') or "Quki"
+        sender_email = m.group(2).strip()
+    label = _purpose_label(purpose)
+    body = json.dumps(
+        {
+            "sender": {"name": sender_name, "email": sender_email},
+            "to": [{"email": to_email}],
+            "subject": f"Код Quki: {code}",
+            "textContent": (
+                f"Ваш код для {label} в Quki: {code}\n\n"
+                f"Код действует 10 минут. Никому его не сообщайте."
+            ),
+        }
+    ).encode("utf-8")
+    req = urllib.request.Request(
+        "https://api.brevo.com/v3/smtp/email",
+        data=body,
+        headers={
+            "api-key": api_key,
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "User-Agent": "QukiMessenger/3.0",
+        },
+        method="POST",
+    )
+    with urllib.request.urlopen(req, timeout=10) as resp:
+        return 200 <= resp.status < 300
+
+
+def is_dev_otp_enabled() -> bool:
+    return os.environ.get("QUKI_DEV_OTP", "").strip().lower() in {"1", "true", "yes"}
+
+
+def send_otp(channel: str, target: str, code: str, purpose: str) -> Tuple[str, bool]:
+    """Send OTP via configured provider. Never leaks OTP in prod responses."""
+    allow_dev = is_dev_otp_enabled()
+    attempted_external = False
+
+    if channel == "email":
+        if (os.environ.get("QUKI_RESEND_API_KEY") or "").strip():
+            attempted_external = True
+            try:
+                if _send_resend_email(target, code, purpose):
+                    return "resend", True
+            except Exception as exc:
+                print(f"[Quki OTP] Resend error: {exc}", flush=True)
+        elif (os.environ.get("QUKI_BREVO_API_KEY") or "").strip():
+            attempted_external = True
+            try:
+                if _send_brevo_email(target, code, purpose):
+                    return "brevo", True
+            except Exception as exc:
+                print(f"[Quki OTP] Brevo error: {exc}", flush=True)
+        elif (
+            (os.environ.get("QUKI_SMTP_HOST") or "").strip()
+            and (os.environ.get("QUKI_SMTP_USER") or "").strip()
+            and (os.environ.get("QUKI_SMTP_PASSWORD") or "")
+        ):
+            attempted_external = True
+            try:
+                if _send_smtp_email(target, code, purpose):
+                    return "smtp", True
+            except Exception as exc:
+                print(f"[Quki OTP] SMTP error: {exc}", flush=True)
+    elif channel == "phone":
+        if (os.environ.get("QUKI_SMS_WEBHOOK_URL") or "").strip():
+            attempted_external = True
+            try:
+                if _send_sms_webhook(target, code, purpose):
+                    return "sms", True
+            except Exception as exc:
+                print(f"[Quki OTP] SMS webhook error: {exc}", flush=True)
+
+    if allow_dev:
+        print(f"[Quki OTP DEV] purpose={purpose} channel={channel} target={target} code={code}", flush=True)
+        return "dev", False
+
+    if attempted_external:
+        return "error", False
+    return "unconfigured", False
 
 
 def generate_initials_avatar(first_name: str, last_name: str, username: str, uploads_dir: Path) -> str:

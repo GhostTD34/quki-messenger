@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { api, getToken, setToken, socket } from './lib/api';
+import { api, getToken, setOnAuthExpired, setToken, socket } from './lib/api';
 import { playMessageReceived, primeCallSounds } from './lib/callSounds';
 import {
   applyPrefsToDom,
@@ -174,10 +174,14 @@ export default function App() {
     return res.chats || [];
   }, []);
 
+  const refreshPostsSeqRef = useRef(0);
   const refreshPosts = useCallback(async (mode?: 'feed' | 'following') => {
+    const seq = ++refreshPostsSeqRef.current;
     const targetMode = mode ?? feedModeRef.current;
     const res = await api<{ posts: Post[] }>(`/api/posts?tab=${targetMode}`);
-    setPosts(res.posts || []);
+    if (seq === refreshPostsSeqRef.current) {
+      setPosts(res.posts || []);
+    }
   }, []);
 
   const refreshStories = useCallback(async () => {
@@ -261,6 +265,7 @@ export default function App() {
 
   const bootstrapUser = useCallback(
     async (u: User) => {
+      userRef.current = u;
       setUser(u);
       setProfileUsername(u.username);
       if (u.theme_accent && u.theme_accent !== getPrefs().accent) {
@@ -269,7 +274,7 @@ export default function App() {
         setDark(applyPrefsToDom(next));
       }
       socket.connect();
-      const [loadedChats] = await Promise.all([
+      const results = await Promise.allSettled([
         refreshChats(),
         refreshPosts('feed'),
         refreshStories(),
@@ -277,6 +282,7 @@ export default function App() {
         refreshUsers(),
         refreshNotifications(),
       ]);
+      const loadedChats = results[0].status === 'fulfilled' ? results[0].value : [];
       if (loadedChats.length > 0 && window.innerWidth >= 768) {
         await selectChat(loadedChats[0].id);
       }
@@ -294,6 +300,8 @@ export default function App() {
           await bootstrapUser(me.user);
         } catch {
           setToken('');
+          userRef.current = null;
+          setUser(null);
         }
       }
       setBooting(false);
@@ -305,6 +313,15 @@ export default function App() {
     return socket.subscribe((ev) => {
       const me = userRef.current;
       if (!me) return;
+
+      if (ev.type === 'ws:reconnected') {
+        refreshChats().catch(() => {});
+        refreshNotifications().catch(() => {});
+        if (activeChatRef.current) {
+          selectChat(activeChatRef.current).catch(() => {});
+        }
+        return;
+      }
 
       if (ev.type === 'presence:init') {
         setOnlineUsers(new Set(ev.online_user_ids || []));
@@ -417,11 +434,11 @@ export default function App() {
           prev.map((c) => {
             if (c.id !== ev.chat_id) return c;
             const nextLast =
-              c.last_message?.id === ev.message_id
+              c.last_message && c.last_message.id === ev.message_id
                 ? { ...c.last_message, text: ev.text, edited_at: ev.edited_at }
                 : c.last_message;
             const nextPin =
-              c.pinned_message?.id === ev.message_id
+              c.pinned_message && c.pinned_message.id === ev.message_id
                 ? { ...c.pinned_message, text: ev.text, edited_at: ev.edited_at }
                 : c.pinned_message;
             return { ...c, last_message: nextLast, pinned_message: nextPin };
@@ -496,7 +513,7 @@ export default function App() {
         });
         setChats((prev) =>
           prev.map((c) =>
-            c.id === ev.chat_id && c.last_message?.id === ev.message_id
+            c.id === ev.chat_id && c.last_message && c.last_message.id === ev.message_id
               ? { ...c, last_message: { ...c.last_message, is_burned: true, media_url: '' } }
               : c
           )
@@ -517,7 +534,7 @@ export default function App() {
       } else if (ev.type === 'notification:new' && ev.notification) {
         setNotifications((prev) => [ev.notification, ...prev.slice(0, 49)]);
         setUnreadNotifs((c) => c + 1);
-      } else if (ev.type === 'chat:created') {
+      } else if (ev.type === 'chat:created' || ev.type === 'chat:updated' || ev.type === 'chat:member_left') {
         refreshChats();
       } else if (ev.type === 'post:new') {
         if (
@@ -604,7 +621,7 @@ export default function App() {
   );
 
   const ownedChannels = useMemo(
-    () => chats.filter((c) => c.type === 'channel' && ['owner', 'admin'].includes(c.role)),
+    () => chats.filter((c) => c.type === 'channel' && c.role === 'owner'),
     [chats]
   );
 
@@ -613,9 +630,14 @@ export default function App() {
     [chats, watchTogetherChatId]
   );
 
-  const handleLogout = () => {
+  const handleLogout = useCallback(() => {
     socket.disconnect();
     setToken('');
+    userRef.current = null;
+    clearAllDrafts();
+    setDraftsByChat({});
+    Object.values(typingExpireTimersRef.current).forEach((t) => window.clearTimeout(t));
+    typingExpireTimersRef.current = {};
     setUser(null);
     setChats([]);
     setActiveChatId(null);
@@ -654,7 +676,17 @@ export default function App() {
     setWatchTogetherChatId(null);
     setEditProfileState(null);
     earlyIceRef.current = {};
-  };
+  }, []);
+
+  useEffect(() => {
+    setOnAuthExpired(() => {
+      if (getToken()) {
+        handleLogout();
+        showToast('Сессия истекла — войдите заново');
+      }
+    });
+    return () => setOnAuthExpired(null);
+  }, [handleLogout, showToast]);
 
   const openProfile = (uname: string, tab: 'posts' | 'channel' | 'saved' = 'posts') => {
     if (activeTab !== 'profile') setPrevTab(activeTab);
@@ -749,6 +781,9 @@ export default function App() {
   const updateFollowInPosts = (uid: number, following: boolean) => {
     setPosts((prev) =>
       prev.map((p) => (p.user_id === uid ? { ...p, author_following: following } : p))
+    );
+    setUsers((prev) =>
+      prev.map((u) => (u.id === uid ? { ...u, following } : u))
     );
     setLightboxPost((cur) =>
       cur && cur.user_id === uid ? { ...cur, author_following: following } : cur
@@ -1225,6 +1260,16 @@ export default function App() {
               openProfile(uname);
             }}
             onOpenComments={(p) => setCommentsPost(p)}
+            onOpenLikes={(p) =>
+              setUserListModal({
+                title: 'Нравится',
+                endpoint: `/api/posts/${p.id}/likes`,
+              })
+            }
+            onHashtagClick={(tag) => {
+              setLightboxPost(null);
+              handleOpenHashtag(tag);
+            }}
             onShareToChat={(p) => {
               setLightboxPost(null);
               setSharePost(p);
@@ -1276,13 +1321,20 @@ export default function App() {
           profile={editProfileState.profile}
           onClose={() => setEditProfileState(null)}
           onSaved={(updatedUser) => {
+            const oldUname = editProfileState.profile.username;
             setUser(updatedUser);
+            userRef.current = updatedUser;
+            if (!profileUsername || profileUsername === oldUname) {
+              setProfileUsername(updatedUser.username);
+            }
             refreshChats();
             refreshPosts();
             refreshStories();
             refreshNotes();
             refreshUsers();
-            editProfileState.onDone();
+            if (updatedUser.username === oldUname) {
+              editProfileState.onDone();
+            }
           }}
           onToast={showToast}
         />

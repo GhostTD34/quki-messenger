@@ -91,13 +91,8 @@ function playTone(
 ) {
   const ctx = getSoundCtx();
   if (!ctx) return;
-  const gen = loopGeneration;
   if (ctx.state === 'suspended') {
-    ctx.resume().then(() => {
-      if (gen === loopGeneration && ctx.state === 'running') {
-        scheduleTone(ctx, freq, startOffsetSec, durationSec, volume, type, freqEnd);
-      }
-    }).catch(() => {});
+    ctx.resume().catch(() => {});
     return;
   }
   if (ctx.state !== 'running') return;

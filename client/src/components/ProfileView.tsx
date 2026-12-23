@@ -473,7 +473,7 @@ export const ProfileView: React.FC<Props> = ({
         </div>
 
         {/* Hairline Top-Indicator Tabs: Публикации · Канал · Сохранённое */}
-        <div className="border-t border-black/5 dark:border-white/10 flex items-center justify-center gap-8 sm:gap-10 mb-2">
+        <div className="border-t border-black/5 dark:border-white/10 flex items-center justify-center gap-4 sm:gap-10 px-2 overflow-x-auto no-scrollbar mb-2">
           <button
             type="button"
             onClick={() => setTab('posts')}
@@ -574,11 +574,21 @@ export const ProfileView: React.FC<Props> = ({
                       onClick={() => onOpenPostModal(m.shared_post!)}
                       className="flex items-center gap-3 p-2.5 rounded-xl glass-input w-full text-left"
                     >
-                      <img
-                        src={m.shared_post.media_url}
-                        alt=""
-                        className="w-12 h-12 rounded-lg object-cover shrink-0"
-                      />
+                      {m.shared_post.media_type === 'video' ? (
+                        <video
+                          src={m.shared_post.media_url}
+                          muted
+                          playsInline
+                          preload="metadata"
+                          className="w-12 h-12 rounded-lg object-cover shrink-0 bg-black"
+                        />
+                      ) : (
+                        <img
+                          src={m.shared_post.media_url}
+                          alt=""
+                          className="w-12 h-12 rounded-lg object-cover shrink-0"
+                        />
+                      )}
                       <div className="min-w-0">
                         <div className="text-[12.5px] font-semibold text-tg-text truncate">
                           @{m.shared_post.author.username}

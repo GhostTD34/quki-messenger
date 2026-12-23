@@ -59,24 +59,40 @@ export const ClipsView: React.FC<Props> = ({
   const [pausedIds, setPausedIds] = useState<Record<number, boolean>>({});
   const [progressById, setProgressById] = useState<Record<number, number>>({});
   const [burstId, setBurstId] = useState<number | null>(null);
+  const autoplayEnabled = getPrefs().autoplayMedia !== false;
+
+  useEffect(() => {
+    if (clips.length > 0 && activeIdx >= clips.length) {
+      setActiveIdx(clips.length - 1);
+    }
+  }, [clips.length, activeIdx]);
 
   const activeClip = clips[activeIdx];
-  const activePaused = activeClip ? Boolean(pausedIds[activeClip.id]) : false;
+  const activePaused = activeClip
+    ? (pausedIds[activeClip.id] ?? !autoplayEnabled)
+    : false;
 
-  // Real playback controller for mounted <video> elements
+  // Real playback controller for mounted <video> elements (with muted autoplay fallback)
   useEffect(() => {
     clips.forEach((clip, idx) => {
       const vid = videoRefs.current[clip.id];
       if (!vid) return;
       vid.muted = muted;
-      const shouldPlay = idx === activeIdx && !pausedIds[clip.id];
+      const isPaused = pausedIds[clip.id] ?? !autoplayEnabled;
+      const shouldPlay = idx === activeIdx && !isPaused;
       if (shouldPlay) {
-        vid.play().catch(() => {});
+        vid.play().catch(() => {
+          if (!vid.muted) {
+            vid.muted = true;
+            setMuted(true);
+            vid.play().catch(() => {});
+          }
+        });
       } else {
         vid.pause();
       }
     });
-  }, [activeIdx, pausedIds, muted, clips]);
+  }, [activeIdx, pausedIds, muted, clips, autoplayEnabled]);
 
   // Smooth playback progress ticker for animated visual clips (photo-reels)
   useEffect(() => {

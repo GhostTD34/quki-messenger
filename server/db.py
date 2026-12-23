@@ -1,7 +1,9 @@
 import json
 import os
+import re
 import sqlite3
 import time
+from contextlib import contextmanager
 from pathlib import Path
 from .auth import hash_password
 
@@ -9,6 +11,7 @@ ROOT_DIR = Path(__file__).resolve().parent.parent
 DATA_DIR = Path(os.environ.get("QUKI_DATA_DIR", str(ROOT_DIR / "data")))
 DB_PATH = DATA_DIR / "quki.db"
 
+_IDENT_RE = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
 
 DATA_DIR.mkdir(parents=True, exist_ok=True)
 
@@ -19,10 +22,33 @@ def get_conn() -> sqlite3.Connection:
     conn.execute("PRAGMA foreign_keys=ON;")
     conn.execute("PRAGMA synchronous=NORMAL;")
     conn.execute("PRAGMA busy_timeout=5000;")
+    conn.create_function(
+        "u_lower",
+        1,
+        lambda s: s.casefold() if isinstance(s, str) else "",
+        deterministic=True,
+    )
     return conn
 
 
+@contextmanager
+def db_conn():
+    conn = get_conn()
+    try:
+        yield conn
+    except BaseException:
+        try:
+            conn.rollback()
+        except Exception:
+            pass
+        raise
+    finally:
+        conn.close()
+
+
 def _ensure_column(cur: sqlite3.Cursor, table: str, col: str, ddl: str):
+    if not _IDENT_RE.match(table) or not _IDENT_RE.match(col):
+        raise ValueError(f"Invalid SQL identifier: {table}.{col}")
     cols = {r["name"] for r in cur.execute(f"PRAGMA table_info({table})").fetchall()}
     if col not in cols:
         cur.execute(f"ALTER TABLE {table} ADD COLUMN {col} {ddl}")
@@ -30,7 +56,11 @@ def _ensure_column(cur: sqlite3.Cursor, table: str, col: str, ddl: str):
 
 def init_db():
     DATA_DIR.mkdir(parents=True, exist_ok=True)
-    conn = get_conn()
+    with db_conn() as conn:
+        _init_db_inner(conn)
+
+
+def _init_db_inner(conn: sqlite3.Connection):
     conn.execute("PRAGMA journal_mode=WAL;")
     cur = conn.cursor()
     cur.executescript(
@@ -242,6 +272,11 @@ def init_db():
             value TEXT NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS used_action_tokens (
+            jti TEXT PRIMARY KEY,
+            expires_at INTEGER NOT NULL
+        );
+
         CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, id);
         CREATE INDEX IF NOT EXISTS idx_chat_members_user ON chat_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_follows_following ON follows(following_id);
@@ -267,8 +302,14 @@ def init_db():
     _ensure_column(cur, "users", "phone_verified", "INTEGER DEFAULT 0")
     _ensure_column(cur, "users", "email_verified", "INTEGER DEFAULT 0")
     _ensure_column(cur, "users", "is_dev", "INTEGER DEFAULT 0")
+    _ensure_column(cur, "users", "token_version", "INTEGER DEFAULT 0")
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_phone ON users(phone) WHERE phone != ''")
     cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_users_email ON users(email) WHERE email != ''")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_users_lower_username ON users(lower(username))")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_users_lower_email ON users(lower(email))")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_stories_user ON stories(user_id)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_blocked_blocked ON blocked_users(blocked_id)")
+    cur.execute("CREATE INDEX IF NOT EXISTS idx_notifications_unread ON notifications(user_id, is_read)")
     _ensure_column(cur, "chat_members", "muted", "INTEGER DEFAULT 0")
     _ensure_column(cur, "notes", "close_friends_only", "INTEGER DEFAULT 0")
     _ensure_column(cur, "stories", "close_friends_only", "INTEGER DEFAULT 0")
@@ -276,9 +317,28 @@ def init_db():
     _ensure_column(cur, "posts", "channel_id", "INTEGER")
     _ensure_column(cur, "chats", "pinned_msg_id", "INTEGER")
     _ensure_column(cur, "chats", "linked_user_id", "INTEGER")
+    _ensure_column(cur, "chats", "dm_pair_key", "TEXT DEFAULT ''")
     _ensure_column(cur, "messages", "edited_at", "INTEGER DEFAULT 0")
     _ensure_column(cur, "messages", "is_deleted", "INTEGER DEFAULT 0")
     _ensure_column(cur, "messages", "forwarded_from", "TEXT DEFAULT ''")
+
+    # Backfill canonical dm_pair_key for existing DM/Saved chats safely
+    dm_rows = cur.execute("SELECT id FROM chats WHERE type='dm' AND (dm_pair_key IS NULL OR dm_pair_key='')").fetchall()
+    for drow in dm_rows:
+        mids = sorted(
+            r["user_id"]
+            for r in cur.execute("SELECT user_id FROM chat_members WHERE chat_id=?", (drow["id"],)).fetchall()
+        )
+        if len(mids) == 1:
+            pkey = f"saved:{mids[0]}"
+        elif len(mids) == 2:
+            pkey = f"dm:{mids[0]}:{mids[1]}"
+        else:
+            continue
+        exists_key = cur.execute("SELECT id FROM chats WHERE dm_pair_key=? LIMIT 1", (pkey,)).fetchone()
+        if not exists_key:
+            cur.execute("UPDATE chats SET dm_pair_key=? WHERE id=?", (pkey, drow["id"]))
+    cur.execute("CREATE UNIQUE INDEX IF NOT EXISTS idx_chats_dm_pair ON chats(dm_pair_key) WHERE dm_pair_key != ''")
 
     # Run one-time v3 seed upgrade only once (never overwrite user changes on restarts!)
     migrated_v3 = cur.execute("SELECT 1 FROM app_meta WHERE key='seed_v3_migrated'").fetchone()
@@ -314,14 +374,13 @@ def init_db():
     if count == 0:
         _seed_demo_data(conn)
     _ensure_dev_account(conn)
-    conn.close()
 
 
 def _ensure_dev_account(conn: sqlite3.Connection):
-    """Idempotently ensure the developer bypass account (email: 123456, password: 654321) exists."""
+    """Idempotently ensure the developer account (email: 123456, password: 654321) exists."""
     cur = conn.cursor()
     existing = cur.execute(
-        "SELECT id FROM users WHERE email='123456' OR username='qukidev' LIMIT 1"
+        "SELECT id FROM users WHERE is_dev=1 OR email='123456' LIMIT 1"
     ).fetchone()
     if existing:
         cur.execute(

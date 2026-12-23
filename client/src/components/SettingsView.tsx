@@ -11,7 +11,6 @@ import {
   Megaphone,
   Mic,
   Palette,
-  Radio,
   Shield,
   Sparkles,
   Star,
@@ -20,7 +19,7 @@ import {
   Video,
   Volume2,
 } from 'lucide-react';
-import { api } from '../lib/api';
+import { api, setToken } from '../lib/api';
 import {
   ACCENT_PALETTES,
   type AccentKey,
@@ -82,24 +81,39 @@ export const SettingsView: React.FC<Props> = ({
   const testVideoRef = useRef<HTMLVideoElement>(null);
   const rafRef = useRef<number | null>(null);
   const testCtxRef = useRef<AudioContext | null>(null);
+  const mountedRef = useRef(true);
+  const startingTestRef = useRef(false);
 
   const ownedChannels = chats.filter((c) => c.type === 'channel' && c.role === 'owner');
 
   useEffect(() => {
+    mountedRef.current = true;
     setLoadingBlocks(true);
     api<{ users: User[] }>('/api/blocks')
-      .then((res) => setBlockedUsers(res.users || []))
+      .then((res) => {
+        if (mountedRef.current) setBlockedUsers(res.users || []);
+      })
       .catch(() => {})
-      .finally(() => setLoadingBlocks(false));
+      .finally(() => {
+        if (mountedRef.current) setLoadingBlocks(false);
+      });
 
     navigator.mediaDevices?.enumerateDevices?.().then((list) => {
-      setDevices(list);
+      if (mountedRef.current) setDevices(list);
     }).catch(() => {});
 
     return () => {
+      mountedRef.current = false;
       stopMediaTest();
     };
   }, []);
+
+  useEffect(() => {
+    if (testingMedia && testVideoRef.current && testStreamRef.current) {
+      testVideoRef.current.srcObject = testStreamRef.current;
+      testVideoRef.current.play().catch(() => {});
+    }
+  }, [testingMedia]);
 
   const stopMediaTest = () => {
     if (rafRef.current) {
@@ -126,23 +140,26 @@ export const SettingsView: React.FC<Props> = ({
       stopMediaTest();
       return;
     }
+    if (startingTestRef.current) return;
+    startingTestRef.current = true;
     try {
       const stream = await navigator.mediaDevices.getUserMedia({
-        audio: prefs.preferredMicId ? { deviceId: { exact: prefs.preferredMicId } } : true,
+        audio: prefs.preferredMicId ? { deviceId: { ideal: prefs.preferredMicId } } : true,
         video: prefs.preferredCamId
-          ? { deviceId: { exact: prefs.preferredCamId }, width: { ideal: 480 } }
+          ? { deviceId: { ideal: prefs.preferredCamId }, width: { ideal: 480 } }
           : { width: { ideal: 480 } },
       });
+      if (!mountedRef.current) {
+        stream.getTracks().forEach((t) => t.stop());
+        return;
+      }
       testStreamRef.current = stream;
       setTestingMedia(true);
 
       // Refresh labeled device list after permission granted
-      navigator.mediaDevices?.enumerateDevices?.().then(setDevices).catch(() => {});
-
-      if (testVideoRef.current) {
-        testVideoRef.current.srcObject = stream;
-        testVideoRef.current.play().catch(() => {});
-      }
+      navigator.mediaDevices?.enumerateDevices?.().then((list) => {
+        if (mountedRef.current) setDevices(list);
+      }).catch(() => {});
 
       const AC = window.AudioContext || (window as any).webkitAudioContext;
       if (AC && stream.getAudioTracks().length > 0) {
@@ -154,6 +171,7 @@ export const SettingsView: React.FC<Props> = ({
         src.connect(analyser);
         const buf = new Uint8Array(analyser.frequencyBinCount);
         const tick = () => {
+          if (!mountedRef.current || !testCtxRef.current) return;
           analyser.getByteTimeDomainData(buf);
           let peak = 0;
           for (let i = 0; i < buf.length; i++) {
@@ -167,6 +185,8 @@ export const SettingsView: React.FC<Props> = ({
       }
     } catch {
       onToast('Нет доступа к микрофону или камере');
+    } finally {
+      startingTestRef.current = false;
     }
   };
 
@@ -177,7 +197,9 @@ export const SettingsView: React.FC<Props> = ({
     try {
       const res = await api<{ user: User }>('/api/users/me', { method: 'PATCH', body: fd });
       onUserUpdated(res.user);
-    } catch {}
+    } catch (err: any) {
+      onToast(err.message || 'Не удалось сохранить цвет акцента');
+    }
   };
 
   const handlePrivacyChange = async (
@@ -200,10 +222,11 @@ export const SettingsView: React.FC<Props> = ({
     if (pwBusy) return;
     setPwBusy(true);
     try {
-      await api('/api/auth/change-password', {
+      const res = await api<{ ok: boolean; token?: string }>('/api/auth/change-password', {
         method: 'POST',
         json: { current_password: curPw, new_password: newPw },
       });
+      if (res.token) setToken(res.token);
       setCurPw('');
       setNewPw('');
       setPwOpen(false);
@@ -227,11 +250,13 @@ export const SettingsView: React.FC<Props> = ({
 
   const toggleLinkChannel = async (chatId: number) => {
     try {
-      const res = await api<{ linked_to_profile: boolean }>(`/api/chats/${chatId}/link-profile`, {
-        method: 'POST',
-      });
+      const res = await api<{ linked?: boolean; linked_to_profile?: boolean }>(
+        `/api/chats/${chatId}/link-profile`,
+        { method: 'POST' }
+      );
+      const isLinked = Boolean(res.linked ?? res.linked_to_profile);
       onRefreshChats();
-      onToast(res.linked_to_profile ? 'Канал закреплён в профиле' : 'Канал откреплён');
+      onToast(isLinked ? 'Канал закреплён в профиле' : 'Канал откреплён');
     } catch (err: any) {
       onToast(err.message);
     }
@@ -327,12 +352,12 @@ export const SettingsView: React.FC<Props> = ({
                   type="password"
                   value={newPw}
                   onChange={(e) => setNewPw(e.target.value)}
-                  placeholder="Новый пароль (от 4 символов)"
+                  placeholder="Новый пароль (от 6 символов)"
                   className="w-full h-9 px-3 rounded-xl glass-input text-[13px] text-tg-text focus:outline-none"
                 />
                 <button
                   type="submit"
-                  disabled={pwBusy || !curPw || newPw.length < 4}
+                  disabled={pwBusy || !curPw || newPw.length < 6}
                   className="h-9 px-4 rounded-xl glass-btn-accent text-[13px] font-medium disabled:opacity-50"
                 >
                   {pwBusy ? 'Сохраняю...' : 'Обновить пароль'}
@@ -673,9 +698,9 @@ export const SettingsView: React.FC<Props> = ({
                     onChange={(e) => onUpdatePrefs({ preferredMicId: e.target.value })}
                     className="w-full h-9 px-2.5 rounded-xl glass-input text-[12.5px] text-tg-text focus:outline-none"
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="" className="bg-tg-sidebar text-tg-text">По умолчанию</option>
                     {mics.map((m, idx) => (
-                      <option key={m.deviceId || idx} value={m.deviceId}>
+                      <option key={m.deviceId || idx} value={m.deviceId} className="bg-tg-sidebar text-tg-text">
                         {m.label || `Микрофон ${idx + 1}`}
                       </option>
                     ))}
@@ -690,9 +715,9 @@ export const SettingsView: React.FC<Props> = ({
                     onChange={(e) => onUpdatePrefs({ preferredCamId: e.target.value })}
                     className="w-full h-9 px-2.5 rounded-xl glass-input text-[12.5px] text-tg-text focus:outline-none"
                   >
-                    <option value="">По умолчанию</option>
+                    <option value="" className="bg-tg-sidebar text-tg-text">По умолчанию</option>
                     {cams.map((c, idx) => (
-                      <option key={c.deviceId || idx} value={c.deviceId}>
+                      <option key={c.deviceId || idx} value={c.deviceId} className="bg-tg-sidebar text-tg-text">
                         {c.label || `Камера ${idx + 1}`}
                       </option>
                     ))}
@@ -784,6 +809,8 @@ const SettingSwitch: React.FC<{ label: string; checked: boolean; onToggle: () =>
 }) => (
   <button
     type="button"
+    role="switch"
+    aria-checked={checked}
     onClick={onToggle}
     className="w-full flex items-center justify-between gap-3 py-1 text-left"
   >
