@@ -277,6 +277,19 @@ def _init_db_inner(conn: sqlite3.Connection):
             expires_at INTEGER NOT NULL
         );
 
+        CREATE TABLE IF NOT EXISTS user_sessions (
+            id TEXT PRIMARY KEY,
+            user_id INTEGER NOT NULL,
+            device_name TEXT DEFAULT '',
+            ip_address TEXT DEFAULT '',
+            user_agent TEXT DEFAULT '',
+            created_at INTEGER NOT NULL,
+            last_active_at INTEGER NOT NULL,
+            revoked INTEGER DEFAULT 0,
+            FOREIGN KEY (user_id) REFERENCES users(id) ON DELETE CASCADE
+        );
+
+        CREATE INDEX IF NOT EXISTS idx_user_sessions_user ON user_sessions(user_id, revoked, last_active_at DESC);
         CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages(chat_id, id);
         CREATE INDEX IF NOT EXISTS idx_chat_members_user ON chat_members(user_id);
         CREATE INDEX IF NOT EXISTS idx_follows_following ON follows(following_id);
@@ -295,6 +308,11 @@ def _init_db_inner(conn: sqlite3.Connection):
     # Safe incremental migrations for existing databases
     _ensure_column(cur, "users", "privacy_last_seen", "TEXT DEFAULT 'everyone'")
     _ensure_column(cur, "users", "privacy_read_receipts", "INTEGER DEFAULT 1")
+    _ensure_column(cur, "users", "privacy_messages", "TEXT DEFAULT 'everyone'")
+    _ensure_column(cur, "users", "privacy_calls", "TEXT DEFAULT 'everyone'")
+    _ensure_column(cur, "users", "privacy_groups", "TEXT DEFAULT 'everyone'")
+    _ensure_column(cur, "users", "privacy_stories", "TEXT DEFAULT 'everyone'")
+    _ensure_column(cur, "users", "privacy_typing", "INTEGER DEFAULT 1")
     _ensure_column(cur, "users", "first_name", "TEXT DEFAULT ''")
     _ensure_column(cur, "users", "last_name", "TEXT DEFAULT ''")
     _ensure_column(cur, "users", "phone", "TEXT DEFAULT ''")

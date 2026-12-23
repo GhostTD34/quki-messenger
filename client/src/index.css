@@ -7,6 +7,7 @@
   --tg-accent: 51 144 236;
   --tg-accent-hover: 39 128 219;
   --chat-font-size: 15px;
+  --chat-bubble-radius: 16px;
   --tg-bg: 234 240 248;
   --tg-feed-bg: 238 243 250;
   --tg-sidebar: 255 255 255;
@@ -337,6 +338,53 @@ html.dark .glass-bubble-in {
   border: 1px solid rgba(255, 255, 255, 0.26);
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 8px 20px -6px rgb(var(--tg-accent) / 0.42);
 }
+
+/* Calm grouped inset container for Settings (restrained native messenger craft) */
+.settings-group {
+  background: rgba(255, 255, 255, 0.80);
+  border: 1px solid rgba(15, 23, 42, 0.08);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+}
+html.dark .settings-group {
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+html.glass-eco .settings-group {
+  background: rgb(var(--tg-sidebar));
+  box-shadow: none;
+}
+
+/* Neutral macOS/iOS-style segmented control track + elevated crisp thumb */
+.seg-track {
+  background: rgba(15, 23, 42, 0.065);
+  border: 1px solid rgba(15, 23, 42, 0.06);
+}
+html.dark .seg-track {
+  background: rgba(0, 0, 0, 0.30);
+  border: 1px solid rgba(255, 255, 255, 0.07);
+}
+.seg-thumb {
+  background: #FFFFFF;
+  color: rgb(var(--tg-text));
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12), 0 0.5px 1px rgba(15, 23, 42, 0.06);
+}
+html.dark .seg-thumb {
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 1px 3px rgba(0, 0, 0, 0.35);
+}
+
+/* Subtle interactive row hover for Settings lists */
+.settings-row-interactive {
+  transition: background-color 0.14s ease;
+}
+.settings-row-interactive:hover {
+  background-color: rgba(15, 23, 42, 0.032);
+}
+html.dark .settings-row-interactive:hover {
+  background-color: rgba(255, 255, 255, 0.04);
+}
 }
 
 /* Calm Telegram outgoing bubble themes (feed RGB triplets cleanly into glass-bubble-out) */
@@ -431,6 +479,68 @@ a:focus-visible,
     inset 0 1px 0 var(--glass-highlight),
     var(--glass-shadow),
     0 0 0 2px rgb(var(--tg-accent) / 0.18);
+}
+
+/* Clean solid surface mode (no purple/blue ambient blobs — pure Telegram/macOS look) */
+html.surface-clean .quki-ambient {
+  background-image: none !important;
+  background-color: rgb(var(--tg-bg)) !important;
+}
+html.surface-clean .glass-sidebar,
+html.surface-clean .glass-bar,
+html.surface-clean .glass-dock {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgb(var(--tg-sidebar)) !important;
+  box-shadow: none !important;
+}
+html.surface-clean .settings-group {
+  background: rgb(var(--tg-sidebar));
+  box-shadow: none;
+}
+
+/* Custom touch-friendly range slider for Settings */
+.settings-range {
+  -webkit-appearance: none;
+  appearance: none;
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(15, 23, 42, 0.14);
+  outline: none;
+  cursor: pointer;
+}
+html.dark .settings-range {
+  background: rgba(255, 255, 255, 0.16);
+}
+.settings-range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  border: 2px solid rgb(var(--tg-accent));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+.settings-range::-moz-range-thumb {
+  width: 20px;
+  height: 20px;
+  border-radius: 999px;
+  background: #FFFFFF;
+  border: 2px solid rgb(var(--tg-accent));
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.25);
+  cursor: pointer;
+}
+
+/* Reduce motion toggle */
+html.reduce-motion *,
+html.reduce-motion *::before,
+html.reduce-motion *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
 }
 
 /* Respect OS reduced-motion preference */

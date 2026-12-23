@@ -821,6 +821,7 @@ export const ChatWindow: React.FC<Props> = ({
     if (editingMsg) return;
     setDraft(chat.id, val);
     onDraftChange?.(chat.id, val);
+    if (me.privacy_typing === false) return;
     socket.send({ type: 'typing', chat_id: chat.id, is_typing: true });
     if (typingTimer.current) window.clearTimeout(typingTimer.current);
     typingTimer.current = window.setTimeout(() => {
@@ -1073,10 +1074,24 @@ export const ChatWindow: React.FC<Props> = ({
         if (f) stageAttachment(f);
       }}
       className={`flex-1 h-full flex flex-col min-w-0 ${wpClass} chat-theme-${
-        chat.theme || 'obsidian'
+        chat.theme && chat.theme !== 'obsidian' ? chat.theme : prefs.bubbleTheme || 'obsidian'
       } relative`}
       onClick={() => activeActionMsgId !== null && setActiveActionMsgId(null)}
     >
+      {prefs.customWallpaper && (
+        <div className="pointer-events-none absolute inset-0 z-0 overflow-hidden">
+          <img
+            src={prefs.customWallpaper}
+            alt=""
+            className="w-full h-full object-cover"
+            style={prefs.wallpaperBlur > 0 ? { filter: `blur(${prefs.wallpaperBlur}px)`, transform: 'scale(1.06)' } : undefined}
+          />
+          <div
+            className="absolute inset-0"
+            style={{ backgroundColor: `rgba(0, 0, 0, ${Math.max(0, Math.min(80, prefs.wallpaperDim)) / 100})` }}
+          />
+        </div>
+      )}
       {/* Clean Liquid Glass Top Header */}
       <header className="pt-[env(safe-area-inset-top)] px-3 sm:px-4 glass-bar border-b shrink-0 z-10">
         <div className="h-[56px] flex items-center justify-between gap-2">
@@ -1483,13 +1498,32 @@ export const ChatWindow: React.FC<Props> = ({
                           if (window.getSelection()?.toString()) return;
                           setActiveActionMsgId((cur) => (cur === m.id ? null : m.id));
                         }}
+                        onDoubleClick={(e) => {
+                          e.stopPropagation();
+                          if (m.is_deleted || !prefs.quickReaction) return;
+                          api(`/api/messages/${m.id}/react`, {
+                            method: 'POST',
+                            json: { emoji: prefs.quickReaction },
+                          }).catch(() => {});
+                        }}
+                        style={
+                          isPureVisual
+                            ? undefined
+                            : { borderRadius: 'var(--chat-bubble-radius, 16px)' }
+                        }
                         className={`relative ${
                           hasMediaBlock
                             ? isChannel
                               ? 'w-full max-w-[460px]'
                               : 'w-full max-w-[300px]'
                             : ''
-                        } ${isPureVisual ? 'p-1' : 'px-3 py-2'} ${bubbleRounding} ${
+                        } ${
+                          isPureVisual
+                            ? 'p-1'
+                            : prefs.density === 'compact'
+                            ? 'px-2.5 py-1.5'
+                            : 'px-3 py-2'
+                        } ${bubbleRounding} ${
                           isOut
                             ? 'glass-bubble-out text-[var(--tg-bubble-out-text)]'
                             : 'glass-bubble-in text-tg-text'

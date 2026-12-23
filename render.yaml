@@ -7,3 +7,17 @@ services:
     envVars:
       - key: QUKI_SECRET
         generateValue: true
+      - key: QUKI_DEV_OTP
+        value: "0"
+      - key: QUKI_SMTP_HOST
+        sync: false
+      - key: QUKI_SMTP_PORT
+        sync: false
+      - key: QUKI_SMTP_SSL
+        sync: false
+      - key: QUKI_SMTP_USER
+        sync: false
+      - key: QUKI_SMTP_FROM
+        sync: false
+      - key: QUKI_SMTP_PASSWORD
+        sync: false

@@ -6,6 +6,8 @@ import {
   clearAllDrafts,
   getAllDrafts,
   getPrefs,
+  isDndActive,
+  resetPrefs,
   updatePrefs,
   type AccentKey,
   type QukiPrefs,
@@ -113,6 +115,10 @@ export default function App() {
   } | null>(null);
 
   const [toasts, setToasts] = useState<Array<{ id: number; text: string }>>([]);
+  const [appLocked, setAppLocked] = useState<boolean>(() => Boolean(getPrefs().appLockPin));
+  const [pinEntry, setPinEntry] = useState('');
+  const [pinError, setPinError] = useState(false);
+  const lastActivityRef = useRef<number>(Date.now());
 
   // Fresh refs for WebSocket callback & async handlers
   const userRef = useRef<User | null>(null);
@@ -381,20 +387,32 @@ export default function App() {
         const isMuted = Boolean(chatObj?.muted);
 
         if (message.sender_id !== me.id) {
-          if (!isMuted) {
+          const p = getPrefs();
+          const typeAllowed =
+            chatObj?.type === 'group'
+              ? p.notifyGroups !== false
+              : chatObj?.type === 'channel'
+              ? p.notifyChannels !== false
+              : p.notifyDm !== false;
+          const dndOn = isDndActive(p);
+          const previewText = p.hideNotifPreview
+            ? 'Новое сообщение'
+            : message.text || 'Медиа';
+          if (!isMuted && typeAllowed && !dndOn) {
             playMessageReceived();
-            if (document.hidden && getPrefs().webNotifications && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
+            if (document.hidden && p.webNotifications && typeof Notification !== 'undefined' && Notification.permission === 'granted') {
               try {
-                new Notification(message.sender?.display_name || chatObj?.title || 'Quki', {
-                  body: message.text || 'Новое сообщение',
-                });
+                new Notification(
+                  p.hideNotifPreview ? 'Quki' : message.sender?.display_name || chatObj?.title || 'Quki',
+                  { body: previewText }
+                );
               } catch {}
             }
           }
           if (viewingThis) {
             api(`/api/chats/${chat_id}/read`, { method: 'POST' }).catch(() => {});
-          } else if (!isMuted) {
-            showToast(`${message.sender?.display_name || 'Новое сообщение'}: ${message.text || 'Медиа'}`);
+          } else if (!isMuted && typeAllowed && !dndOn) {
+            showToast(`${message.sender?.display_name || 'Новое сообщение'}: ${previewText}`);
           }
         }
 
@@ -597,9 +615,67 @@ export default function App() {
   }, [refreshChats, refreshNotes, refreshStories, showToast]);
 
   const totalUnread = useMemo(
-    () => chats.reduce((acc, c) => acc + (c.unread_count || 0), 0),
-    [chats]
+    () =>
+      chats.reduce((acc, c) => {
+        if (!prefs.countMutedInBadge && c.muted) return acc;
+        return acc + (c.unread_count || 0);
+      }, 0),
+    [chats, prefs.countMutedInBadge]
   );
+
+  // Auto-lock timer when App Lock PIN is set
+  useEffect(() => {
+    if (!user || !prefs.appLockPin) {
+      setAppLocked(false);
+      return;
+    }
+    const touch = () => {
+      lastActivityRef.current = Date.now();
+    };
+    window.addEventListener('pointerdown', touch, { passive: true });
+    window.addEventListener('keydown', touch, { passive: true });
+    window.addEventListener('touchstart', touch, { passive: true });
+    const interval = window.setInterval(() => {
+      const mins = prefs.appLockTimeoutMin;
+      if (mins > 0 && Date.now() - lastActivityRef.current >= mins * 60_000) {
+        setAppLocked(true);
+        setPinEntry('');
+      }
+    }, 15_000);
+    return () => {
+      window.removeEventListener('pointerdown', touch);
+      window.removeEventListener('keydown', touch);
+      window.removeEventListener('touchstart', touch);
+      window.clearInterval(interval);
+    };
+  }, [user, prefs.appLockPin, prefs.appLockTimeoutMin]);
+
+  // Desktop keyboard shortcuts
+  useEffect(() => {
+    if (!user || appLocked) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement | null)?.tagName?.toLowerCase();
+      const isEditing = tag === 'input' || tag === 'textarea' || tag === 'select' || (e.target as HTMLElement | null)?.isContentEditable;
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setActiveTab('chats');
+        window.setTimeout(() => {
+          const el = document.querySelector<HTMLInputElement>('input[aria-label="Поиск чатов"]');
+          el?.focus();
+        }, 40);
+        return;
+      }
+      if (e.altKey && !e.ctrlKey && !e.metaKey && !isEditing) {
+        if (e.key === '1') { e.preventDefault(); setActiveTab('chats'); }
+        else if (e.key === '2') { e.preventDefault(); setActiveTab('feed'); }
+        else if (e.key === '3') { e.preventDefault(); setActiveTab('clips'); }
+        else if (e.key === '4') { e.preventDefault(); setProfileUsername(user.username); setActiveTab('profile'); }
+        else if (e.key === '5') { e.preventDefault(); setActiveTab('settings'); }
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [user, appLocked]);
 
   const activeChat = useMemo(
     () => chats.find((c) => c.id === activeChatId) || null,
@@ -1067,6 +1143,18 @@ export default function App() {
                   setDraftsByChat(clearAllDrafts());
                   showToast('Локальные черновики очищены');
                 }}
+                onResetPrefs={() => {
+                  const next = resetPrefs();
+                  setPrefs(next);
+                  setDark(applyPrefsToDom(next));
+                  setAppLocked(false);
+                  showToast('Настройки сброшены');
+                }}
+                onLockApp={() => {
+                  setPinEntry('');
+                  setPinError(false);
+                  setAppLocked(true);
+                }}
                 onLogout={handleLogout}
                 onToast={showToast}
               />
@@ -1074,6 +1162,108 @@ export default function App() {
           </div>
         )}
       </div>
+
+      {/* App Lock PIN Overlay */}
+      {user && appLocked && prefs.appLockPin && (
+        <div className="fixed inset-0 z-[120] bg-tg-bg/95 backdrop-blur-xl flex flex-col items-center justify-center p-6 select-none">
+          <img
+            src={user.avatar_url}
+            alt=""
+            className="w-16 h-16 rounded-full object-cover border border-black/10 dark:border-white/15 mb-3"
+          />
+          <div className="text-[17px] font-semibold text-tg-text">
+            Введите код-пароль
+          </div>
+          <div className="text-[12.5px] text-tg-muted mt-0.5 mb-5">
+            @{user.username}
+          </div>
+
+          <div className={`flex items-center gap-3.5 mb-7 ${pinError ? 'animate-pulse' : ''}`}>
+            {[0, 1, 2, 3].map((i) => (
+              <span
+                key={i}
+                className={`w-3.5 h-3.5 rounded-full border transition-all ${
+                  i < pinEntry.length
+                    ? pinError
+                      ? 'bg-rose-500 border-rose-500 scale-110'
+                      : 'bg-tg-accent border-tg-accent scale-110'
+                    : 'border-tg-muted/50'
+                }`}
+              />
+            ))}
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 w-[240px]">
+            {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((digit) => (
+              <button
+                key={digit}
+                type="button"
+                onClick={() => {
+                  if (pinEntry.length >= 4) return;
+                  const next = pinEntry + digit;
+                  setPinError(false);
+                  setPinEntry(next);
+                  if (next.length === 4) {
+                    if (next === prefs.appLockPin) {
+                      lastActivityRef.current = Date.now();
+                      setAppLocked(false);
+                      setPinEntry('');
+                    } else {
+                      setPinError(true);
+                      window.setTimeout(() => {
+                        setPinEntry('');
+                        setPinError(false);
+                      }, 450);
+                    }
+                  }
+                }}
+                className="h-14 rounded-2xl glass-btn text-[20px] font-medium text-tg-text active:scale-95 transition"
+              >
+                {digit}
+              </button>
+            ))}
+            <button
+              type="button"
+              onClick={handleLogout}
+              className="h-14 rounded-2xl text-[12px] font-medium text-rose-500 hover:bg-rose-500/10"
+            >
+              Выйти
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (pinEntry.length >= 4) return;
+                const next = pinEntry + '0';
+                setPinError(false);
+                setPinEntry(next);
+                if (next.length === 4) {
+                  if (next === prefs.appLockPin) {
+                    lastActivityRef.current = Date.now();
+                    setAppLocked(false);
+                    setPinEntry('');
+                  } else {
+                    setPinError(true);
+                    window.setTimeout(() => {
+                      setPinEntry('');
+                      setPinError(false);
+                    }, 450);
+                  }
+                }
+              }}
+              className="h-14 rounded-2xl glass-btn text-[20px] font-medium text-tg-text active:scale-95 transition"
+            >
+              0
+            </button>
+            <button
+              type="button"
+              onClick={() => setPinEntry((v) => v.slice(0, -1))}
+              className="h-14 rounded-2xl glass-btn text-[14px] font-medium text-tg-muted hover:text-tg-text active:scale-95 transition"
+            >
+              ⌫
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Fullscreen Overlays */}
       {storyViewerIdx !== null && storyGroups.length > 0 && (

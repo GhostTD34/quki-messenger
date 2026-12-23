@@ -1084,9 +1084,9 @@ export const CallOverlay: React.FC<Props> = ({
   const getAudioConstraints = (): MediaTrackConstraints => {
     const prefs = getPrefs();
     const c: MediaTrackConstraints = {
-      echoCancellation: true,
-      noiseSuppression: true,
-      autoGainControl: true,
+      echoCancellation: prefs.echoCancellation !== false,
+      noiseSuppression: prefs.noiseSuppression !== false,
+      autoGainControl: prefs.autoGainControl !== false,
       sampleRate: { ideal: 48000 },
       channelCount: { ideal: 1 },
     };
@@ -1157,6 +1157,10 @@ export const CallOverlay: React.FC<Props> = ({
       }
       if (ev.track.kind === 'audio' && remoteAudioRef.current) {
         remoteAudioRef.current.srcObject = targetStream;
+        const spk = getPrefs().preferredSpeakerId;
+        if (spk && typeof (remoteAudioRef.current as any).setSinkId === 'function') {
+          (remoteAudioRef.current as any).setSinkId(spk).catch(() => {});
+        }
       }
       if (ev.track.kind === 'video') {
         if (remoteVideoRef.current) {
@@ -1794,7 +1798,7 @@ export const CallOverlay: React.FC<Props> = ({
         muted
         playsInline
         className={`absolute top-[calc(72px+env(safe-area-inset-top))] right-4 sm:top-20 sm:right-6 z-20 w-24 sm:w-36 aspect-[3/4] rounded-2xl object-cover border border-white/25 shadow-2xl bg-black transition-opacity duration-200 ${
-          facingMode === 'user' ? '-scale-x-100' : ''
+          facingMode === 'user' && getPrefs().mirrorSelfVideo !== false ? '-scale-x-100' : ''
         } ${status !== 'ringing' && !camOff ? 'opacity-100' : 'opacity-0 pointer-events-none'}`}
       />
 

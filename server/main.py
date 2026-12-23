@@ -379,12 +379,88 @@ def _user_brief(row, viewer_id: Optional[int] = None, conn=None) -> dict:
     if viewer_id is not None and viewer_id == uid:
         data["privacy_last_seen"] = privacy_ls
         data["privacy_read_receipts"] = privacy_rr
+        data["privacy_messages"] = _row_get(row, "privacy_messages", "everyone") or "everyone"
+        data["privacy_calls"] = _row_get(row, "privacy_calls", "everyone") or "everyone"
+        data["privacy_groups"] = _row_get(row, "privacy_groups", "everyone") or "everyone"
+        data["privacy_stories"] = _row_get(row, "privacy_stories", "everyone") or "everyone"
+        data["privacy_typing"] = bool(_row_get(row, "privacy_typing", 1))
         data["first_name"] = _row_get(row, "first_name", "") or ""
         data["last_name"] = _row_get(row, "last_name", "") or ""
         data["phone"] = _row_get(row, "phone", "") or ""
         data["email"] = _row_get(row, "email", "") or ""
         data["is_dev"] = bool(_row_get(row, "is_dev", 0))
     return data
+
+
+def _parse_device_name(ua: str) -> str:
+    s = (ua or "").lower()
+    if "edg/" in s:
+        browser = "Edge"
+    elif "opr/" in s or "opera" in s:
+        browser = "Opera"
+    elif "firefox/" in s:
+        browser = "Firefox"
+    elif "safari/" in s and "chrome/" not in s and "chromium/" not in s:
+        browser = "Safari"
+    elif "chrome/" in s or "chromium/" in s:
+        browser = "Chrome"
+    else:
+        browser = "Браузер"
+
+    if "iphone" in s:
+        os_name = "iPhone"
+    elif "ipad" in s:
+        os_name = "iPad"
+    elif "android" in s:
+        os_name = "Android"
+    elif "windows" in s:
+        os_name = "Windows"
+    elif "mac os" in s or "macintosh" in s:
+        os_name = "macOS"
+    elif "linux" in s:
+        os_name = "Linux"
+    else:
+        os_name = "Устройство"
+    return f"{browser} · {os_name}"
+
+
+def _create_session(conn, user_id: int, request: Request) -> str:
+    sid = secrets.token_hex(12)
+    ua = (request.headers.get("user-agent") or "")[:240]
+    ip = ""
+    if request.headers.get("x-forwarded-for"):
+        ip = request.headers["x-forwarded-for"].split(",")[0].strip()[:64]
+    elif request.client and request.client.host:
+        ip = request.client.host[:64]
+    now = int(time.time())
+    conn.execute(
+        "INSERT INTO user_sessions(id, user_id, device_name, ip_address, user_agent, created_at, last_active_at, revoked) VALUES (?,?,?,?,?,?,?,0)",
+        (sid, user_id, _parse_device_name(ua), ip, ua, now, now),
+    )
+    conn.commit()
+    return sid
+
+
+def _check_privacy_rule(conn, owner_row, viewer_id: int, field: str) -> bool:
+    if not owner_row:
+        return False
+    owner_id = owner_row["id"]
+    if owner_id == viewer_id:
+        return True
+    rule = _row_get(owner_row, field, "everyone") or "everyone"
+    if rule == "everyone":
+        return True
+    if rule == "nobody":
+        return False
+    if rule == "close_friends":
+        return _is_close_friend(conn, owner_id, viewer_id)
+    if rule == "followers":
+        row = conn.execute(
+            "SELECT 1 FROM follows WHERE (follower_id=? AND following_id=?) OR (follower_id=? AND following_id=?) LIMIT 1",
+            (viewer_id, owner_id, owner_id, viewer_id),
+        ).fetchone()
+        return row is not None
+    return True
 
 
 def _create_notification(
@@ -430,17 +506,31 @@ def get_current_user(authorization: Optional[str] = Header(default=None)):
     payload = verify_token(token)
     if not payload:
         raise HTTPException(status_code=401, detail="Недействительный токен")
+    sid = payload.get("sid")
+    now = int(time.time())
     with db_conn() as conn:
         user = conn.execute("SELECT * FROM users WHERE id=?", (payload["uid"],)).fetchone()
-    if not user:
-        raise HTTPException(status_code=401, detail="Пользователь не найден")
-    if payload.get("u") is not None and payload.get("u") != user["username"]:
-        raise HTTPException(status_code=401, detail="Сессия устарела — войдите заново")
-    if int(payload.get("tv", 0)) != int(_row_get(user, "token_version", 0) or 0):
-        raise HTTPException(status_code=401, detail="Сессия отозвана — войдите заново")
-    if "iat" in payload and int(payload["iat"]) < int(user["created_at"]):
-        raise HTTPException(status_code=401, detail="Сессия недействительна — войдите заново")
-    return dict(user)
+        if not user:
+            raise HTTPException(status_code=401, detail="Пользователь не найден")
+        if payload.get("u") is not None and payload.get("u") != user["username"]:
+            raise HTTPException(status_code=401, detail="Сессия устарела — войдите заново")
+        if int(payload.get("tv", 0)) != int(_row_get(user, "token_version", 0) or 0):
+            raise HTTPException(status_code=401, detail="Сессия отозвана — войдите заново")
+        if "iat" in payload and int(payload["iat"]) < int(user["created_at"]):
+            raise HTTPException(status_code=401, detail="Сессия недействительна — войдите заново")
+        if sid:
+            srow = conn.execute(
+                "SELECT revoked, last_active_at FROM user_sessions WHERE id=? AND user_id=?",
+                (sid, user["id"]),
+            ).fetchone()
+            if not srow or int(srow["revoked"] or 0) == 1:
+                raise HTTPException(status_code=401, detail="Сессия завершена — войдите заново")
+            if now - int(srow["last_active_at"] or 0) > 60:
+                conn.execute("UPDATE user_sessions SET last_active_at=? WHERE id=?", (now, sid))
+                conn.commit()
+    res = dict(user)
+    res["_sid"] = sid
+    return res
 
 
 def _require_chat_member(conn, chat_id: int, user_id: int):
@@ -1230,8 +1320,9 @@ async def register(
                 )
 
             conn.commit()
+            sid = _create_session(conn, uid, request)
             user = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
-            token = create_token(uid, norm_username, 0)
+            token = create_token(uid, norm_username, 0, session_id=sid)
             return {"token": token, "user": _user_brief(user, uid, conn)}
     except HTTPException:
         _remove_local_upload(avatar_url)
@@ -1298,7 +1389,8 @@ def login_complete(req: LoginCompleteReq, request: Request):
         user = conn.execute("SELECT * FROM users WHERE id=?", (tok["uid"],)).fetchone()
         if not user or not verify_password(req.password, user["password_hash"]):
             raise HTTPException(status_code=401, detail="Неверный пароль")
-        token = create_token(user["id"], user["username"], int(_row_get(user, "token_version", 0) or 0))
+        sid = _create_session(conn, user["id"], request)
+        token = create_token(user["id"], user["username"], int(_row_get(user, "token_version", 0) or 0), session_id=sid)
         return {"token": token, "user": _user_brief(user, user["id"], conn)}
 
 
@@ -1335,21 +1427,90 @@ async def login_password(req: LoginReq, request: Request):
     if not ok:
         raise HTTPException(status_code=401, detail="Неверный логин или пароль")
     tv = int(_row_get(user, "token_version", 0) or 0)
-    token = create_token(user["id"], user["username"], tv)
     with db_conn() as conn:
+        sid = _create_session(conn, user["id"], request)
+        token = create_token(user["id"], user["username"], tv, session_id=sid)
         return {"token": token, "user": _user_brief(user, user["id"], conn)}
 
 
+class LogoutAllReq(BaseModel):
+    keep_current: bool = True
+
+
 @app.post("/api/auth/logout-all")
-async def logout_all_sessions(user=Depends(get_current_user)):
+async def logout_all_sessions(
+    request: Request,
+    req: Optional[LogoutAllReq] = None,
+    user=Depends(get_current_user),
+):
+    keep_current = True if req is None else bool(req.keep_current)
     with db_conn() as conn:
-        conn.execute(
-            "UPDATE users SET token_version = COALESCE(token_version, 0) + 1 WHERE id=?",
+        row = conn.execute(
+            "SELECT username, token_version FROM users WHERE id=?",
             (user["id"],),
-        )
+        ).fetchone()
+        new_tv = int(_row_get(row, "token_version", 0) or 0) + 1
+        conn.execute("UPDATE users SET token_version=? WHERE id=?", (new_tv, user["id"]))
+        conn.execute("UPDATE user_sessions SET revoked=1 WHERE user_id=?", (user["id"],))
         conn.commit()
+        new_token = None
+        if keep_current and row:
+            new_sid = _create_session(conn, user["id"], request)
+            new_token = create_token(user["id"], row["username"], new_tv, session_id=new_sid)
     await hub.disconnect_user(user["id"])
-    return {"ok": True}
+    return {"ok": True, "token": new_token}
+
+
+@app.get("/api/auth/sessions")
+def list_sessions(request: Request, user=Depends(get_current_user)):
+    current_sid = user.get("_sid")
+    with db_conn() as conn:
+        rows = conn.execute(
+            "SELECT id, device_name, ip_address, created_at, last_active_at FROM user_sessions WHERE user_id=? AND revoked=0 ORDER BY last_active_at DESC",
+            (user["id"],),
+        ).fetchall()
+    sessions = [
+        {
+            "id": r["id"],
+            "device_name": r["device_name"] or "Браузер",
+            "ip_address": r["ip_address"] or "",
+            "created_at": r["created_at"],
+            "last_active_at": r["last_active_at"],
+            "is_current": bool(current_sid and r["id"] == current_sid),
+        }
+        for r in rows
+    ]
+    if not any(s["is_current"] for s in sessions):
+        ua = request.headers.get("user-agent") or ""
+        now = int(time.time())
+        sessions.insert(
+            0,
+            {
+                "id": "current",
+                "device_name": _parse_device_name(ua),
+                "ip_address": (request.client.host if request.client else "") or "",
+                "created_at": now,
+                "last_active_at": now,
+                "is_current": True,
+            },
+        )
+    return {"sessions": sessions}
+
+
+@app.delete("/api/auth/sessions/{session_id}")
+def revoke_session(session_id: str, user=Depends(get_current_user)):
+    if session_id == "current":
+        raise HTTPException(status_code=400, detail="Используйте кнопку выхода для текущего сеанса")
+    with db_conn() as conn:
+        row = conn.execute(
+            "SELECT id FROM user_sessions WHERE id=? AND user_id=? AND revoked=0",
+            (session_id, user["id"]),
+        ).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Сеанс не найден")
+        conn.execute("UPDATE user_sessions SET revoked=1 WHERE id=?", (session_id,))
+        conn.commit()
+    return {"ok": True, "is_current": bool(user.get("_sid") == session_id)}
 
 
 @app.post("/api/auth/forgot/send-code")
@@ -1606,9 +1767,16 @@ async def update_profile(
     username: Optional[str] = Form(default=None),
     display_name: Optional[str] = Form(default=None),
     bio: Optional[str] = Form(default=None),
+    phone: Optional[str] = Form(default=None),
+    email: Optional[str] = Form(default=None),
     theme_accent: Optional[str] = Form(default=None),
     privacy_last_seen: Optional[str] = Form(default=None),
     privacy_read_receipts: Optional[str] = Form(default=None),
+    privacy_messages: Optional[str] = Form(default=None),
+    privacy_calls: Optional[str] = Form(default=None),
+    privacy_groups: Optional[str] = Form(default=None),
+    privacy_stories: Optional[str] = Form(default=None),
+    privacy_typing: Optional[str] = Form(default=None),
     avatar: Optional[UploadFile] = File(default=None),
     user=Depends(get_current_user),
 ):
@@ -1633,6 +1801,31 @@ async def update_profile(
                 raise HTTPException(status_code=400, detail=u_err)
             new_username = candidate
 
+    new_phone = _row_get(user, "phone", "") or ""
+    if phone is not None:
+        p_raw = phone.strip()
+        if p_raw:
+            p_norm = normalize_phone(p_raw)
+            if not is_valid_phone(p_norm):
+                raise HTTPException(status_code=400, detail="Введите корректный номер телефона")
+            new_phone = p_norm
+        else:
+            new_phone = ""
+
+    new_email = _row_get(user, "email", "") or ""
+    if email is not None:
+        e_raw = email.strip()
+        if not e_raw:
+            new_email = ""
+        elif bool(_row_get(user, "is_dev", 0)) and e_raw == new_email:
+            pass
+        else:
+            e_norm = normalize_email(e_raw)
+            if not is_valid_email(e_norm):
+                raise HTTPException(status_code=400, detail="Введите корректный email")
+            new_email = e_norm
+
+    valid_rules = {"everyone", "followers", "close_friends", "nobody"}
     ls = (
         privacy_last_seen
         if privacy_last_seen in {"everyone", "close_friends", "nobody"}
@@ -1642,14 +1835,28 @@ async def update_profile(
     if privacy_read_receipts is not None:
         rr = 1 if privacy_read_receipts.lower() in {"1", "true", "yes"} else 0
 
-    if new_username.lower() != user["username"].lower():
-        with db_conn() as conn:
+    p_msg = privacy_messages if privacy_messages in valid_rules else (_row_get(user, "privacy_messages", "everyone") or "everyone")
+    p_call = privacy_calls if privacy_calls in valid_rules else (_row_get(user, "privacy_calls", "everyone") or "everyone")
+    p_grp = privacy_groups if privacy_groups in valid_rules else (_row_get(user, "privacy_groups", "everyone") or "everyone")
+    p_sto = privacy_stories if privacy_stories in {"everyone", "followers", "close_friends"} else (_row_get(user, "privacy_stories", "everyone") or "everyone")
+    p_typ = int(_row_get(user, "privacy_typing", 1))
+    if privacy_typing is not None:
+        p_typ = 1 if privacy_typing.lower() in {"1", "true", "yes"} else 0
+
+    with db_conn() as conn:
+        if new_username.lower() != user["username"].lower():
             taken = conn.execute(
                 "SELECT 1 FROM users WHERE lower(username)=? AND id!=?",
                 (new_username.lower(), user["id"]),
             ).fetchone()
             if taken:
                 raise HTTPException(status_code=409, detail="Этот @username уже занят")
+        if new_phone and new_phone != (_row_get(user, "phone", "") or ""):
+            if conn.execute("SELECT 1 FROM users WHERE phone=? AND id!=?", (new_phone, user["id"])).fetchone():
+                raise HTTPException(status_code=409, detail="Этот телефон уже привязан к другому аккаунту")
+        if new_email and new_email.lower() != (_row_get(user, "email", "") or "").lower():
+            if conn.execute("SELECT 1 FROM users WHERE lower(email)=? AND id!=?", (new_email.lower(), user["id"])).fetchone():
+                raise HTTPException(status_code=409, detail="Этот email уже привязан к другому аккаунту")
 
     old_avatar = user["avatar_url"] or ""
     avatar_url = old_avatar
@@ -1659,19 +1866,98 @@ async def update_profile(
     try:
         with db_conn() as conn:
             conn.execute(
-                "UPDATE users SET username=?, display_name=?, bio=?, avatar_url=?, theme_accent=?, privacy_last_seen=?, privacy_read_receipts=? WHERE id=?",
-                (new_username, dn, new_bio, avatar_url, accent, ls, rr, user["id"]),
+                """UPDATE users SET
+                    username=?, display_name=?, bio=?, phone=?, email=?, avatar_url=?, theme_accent=?,
+                    privacy_last_seen=?, privacy_read_receipts=?,
+                    privacy_messages=?, privacy_calls=?, privacy_groups=?, privacy_stories=?, privacy_typing=?
+                WHERE id=?""",
+                (
+                    new_username, dn, new_bio, new_phone, new_email, avatar_url, accent,
+                    ls, rr, p_msg, p_call, p_grp, p_sto, p_typ, user["id"],
+                ),
             )
             conn.commit()
             updated = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
             user_data = _user_brief(updated, user["id"], conn)
+            tv = int(_row_get(updated, "token_version", 0) or 0)
     except sqlite3.IntegrityError:
         if avatar_url != old_avatar:
             _remove_local_upload(avatar_url)
-        raise HTTPException(status_code=409, detail="Этот @username уже занят")
+        raise HTTPException(status_code=409, detail="Эти данные (@username, телефон или email) уже заняты")
     if avatar_url != old_avatar:
         _remove_local_upload(old_avatar)
-    return {"user": user_data}
+    resp = {"user": user_data}
+    if new_username != user["username"]:
+        resp["token"] = create_token(user["id"], new_username, tv, session_id=user.get("_sid"))
+    return resp
+
+
+@app.get("/api/users/me/export")
+def export_my_data(user=Depends(get_current_user)):
+    uid = user["id"]
+    with db_conn() as conn:
+        u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+        posts = conn.execute(
+            "SELECT id, caption, location, media_type, media_url, created_at FROM posts WHERE user_id=? ORDER BY created_at DESC",
+            (uid,),
+        ).fetchall()
+        bookmarks_count = conn.execute(
+            "SELECT COUNT(*) FROM post_bookmarks WHERE user_id=?",
+            (uid,),
+        ).fetchone()[0]
+        chats = conn.execute(
+            "SELECT c.id, c.type, c.title, c.created_at FROM chats c JOIN chat_members m ON m.chat_id=c.id WHERE m.user_id=?",
+            (uid,),
+        ).fetchall()
+        blocks = conn.execute(
+            "SELECT u.username, u.display_name, b.created_at FROM blocked_users b JOIN users u ON u.id=b.blocked_id WHERE b.user_id=?",
+            (uid,),
+        ).fetchall()
+    return {
+        "exported_at": int(time.time()),
+        "profile": {
+            "username": u["username"],
+            "display_name": u["display_name"],
+            "bio": u["bio"] or "",
+            "phone": _row_get(u, "phone", "") or "",
+            "email": _row_get(u, "email", "") or "",
+            "theme_accent": u["theme_accent"] or "blue",
+            "created_at": u["created_at"],
+        },
+        "privacy": {
+            "privacy_last_seen": _row_get(u, "privacy_last_seen", "everyone"),
+            "privacy_read_receipts": bool(_row_get(u, "privacy_read_receipts", 1)),
+            "privacy_messages": _row_get(u, "privacy_messages", "everyone"),
+            "privacy_calls": _row_get(u, "privacy_calls", "everyone"),
+            "privacy_groups": _row_get(u, "privacy_groups", "everyone"),
+            "privacy_stories": _row_get(u, "privacy_stories", "everyone"),
+            "privacy_typing": bool(_row_get(u, "privacy_typing", 1)),
+        },
+        "posts": [dict(p) for p in posts],
+        "bookmarks_count": bookmarks_count,
+        "chats": [dict(c) for c in chats],
+        "blocked_users": [dict(b) for b in blocks],
+    }
+
+
+class DeleteAccountReq(BaseModel):
+    password: str
+
+
+@app.post("/api/users/me/delete")
+async def delete_my_account(req: DeleteAccountReq, request: Request, user=Depends(get_current_user)):
+    _check_auth_rate(request, limit=10)
+    if bool(_row_get(user, "is_dev", 0)):
+        raise HTTPException(status_code=400, detail="Тестовый аккаунт разработчика нельзя удалить")
+    with db_conn() as conn:
+        row = conn.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
+    if not row or not await asyncio.to_thread(verify_password, req.password, row["password_hash"]):
+        raise HTTPException(status_code=400, detail="Неверный пароль")
+    with db_conn() as conn:
+        conn.execute("DELETE FROM users WHERE id=?", (user["id"],))
+        conn.commit()
+    await hub.disconnect_user(user["id"])
+    return {"ok": True}
 
 
 class ChangePasswordReq(BaseModel):
@@ -1909,7 +2195,11 @@ def get_stories(user=Depends(get_current_user)):
                 u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
                 if not u:
                     continue
+                if not _check_privacy_rule(conn, u, user["id"], "privacy_stories"):
+                    continue
                 grouped[uid] = {"user": _user_brief(u, user["id"], conn), "stories": [], "has_unseen": False, "has_close_friends": False}
+            if uid not in grouped:
+                continue
             viewed = conn.execute("SELECT 1 FROM story_views WHERE story_id=? AND user_id=?", (s["id"], user["id"])).fetchone() is not None
             views_count = conn.execute("SELECT COUNT(*) FROM story_views WHERE story_id=?", (s["id"],)).fetchone()[0]
             if not viewed and uid != user["id"]:
@@ -2467,10 +2757,16 @@ def get_saved_chat(user=Depends(get_current_user)):
 def start_dm(req: StartDmReq, user=Depends(get_current_user)):
     _assert_db_id(req.user_id, detail="Пользователь не найден")
     with db_conn() as conn:
-        if not conn.execute("SELECT id FROM users WHERE id=?", (req.user_id,)).fetchone():
+        target_u = conn.execute("SELECT * FROM users WHERE id=?", (req.user_id,)).fetchone()
+        if not target_u:
             raise HTTPException(status_code=404, detail="Пользователь не найден")
         if req.user_id != user["id"] and _is_blocked(conn, user["id"], req.user_id):
             raise HTTPException(status_code=403, detail="Собеседник заблокирован")
+        if req.user_id != user["id"]:
+            pair_key = f"dm:{min(user['id'], req.user_id)}:{max(user['id'], req.user_id)}"
+            existing_dm = conn.execute("SELECT id FROM chats WHERE dm_pair_key=? LIMIT 1", (pair_key,)).fetchone()
+            if not existing_dm and not _check_privacy_rule(conn, target_u, user["id"], "privacy_messages"):
+                raise HTTPException(status_code=403, detail="Пользователь ограничил круг тех, кто может ему писать")
         cid = _get_or_create_dm(conn, user["id"], req.user_id)
         row = conn.execute("SELECT * FROM chats WHERE id=?", (cid,)).fetchone()
         return {"chat": _enrich_chat(conn, row, user["id"])}
@@ -2498,9 +2794,12 @@ async def create_group(req: CreateGroupReq, user=Depends(get_current_user)):
         for mid in raw_mids:
             if not isinstance(mid, int) or mid == user["id"] or mid < 1 or mid > MAX_SQLITE_ID:
                 continue
-            if not conn.execute("SELECT 1 FROM users WHERE id=?", (mid,)).fetchone():
+            target_m = conn.execute("SELECT * FROM users WHERE id=?", (mid,)).fetchone()
+            if not target_m:
                 raise HTTPException(status_code=404, detail=f"Пользователь {mid} не найден")
             if _is_blocked(conn, user["id"], mid):
+                continue
+            if not _check_privacy_rule(conn, target_m, user["id"], "privacy_groups"):
                 continue
             valid_mids.append(mid)
         cur = conn.cursor()
@@ -3133,8 +3432,10 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                     def _typing_lookup():
                         with db_conn() as conn:
                             if conn.execute("SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?", (cid, uid)).fetchone():
+                                u = conn.execute("SELECT display_name, privacy_typing FROM users WHERE id=?", (uid,)).fetchone()
+                                if u and int(_row_get(u, "privacy_typing", 1)) == 0:
+                                    return None, ""
                                 mids = [m for m in _chat_member_ids(conn, cid) if m != uid]
-                                u = conn.execute("SELECT display_name FROM users WHERE id=?", (uid,)).fetchone()
                                 return mids, (u["display_name"] if u else "")
                             return None, ""
                     mids, dname = await asyncio.to_thread(_typing_lookup)
@@ -3212,14 +3513,16 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                 def _call_lookup():
                     with db_conn() as conn:
                         u = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
+                        target_u = conn.execute("SELECT * FROM users WHERE id=?", (tid_int,)).fetchone()
                         blocked_flag = _is_blocked(conn, uid, tid_int)
+                        allowed_flag = True if ev_type != "call:offer" else _check_privacy_rule(conn, target_u, uid, "privacy_calls")
                         brief = _user_brief(u, tid_int, conn) if u else None
-                        return blocked_flag, brief
+                        return blocked_flag, allowed_flag, brief
 
-                blocked, from_brief = await asyncio.to_thread(_call_lookup)
-                if blocked:
+                blocked, allowed_call, from_brief = await asyncio.to_thread(_call_lookup)
+                if blocked or not allowed_call:
                     if ev_type == "call:offer":
-                        await hub.send_to_users([uid], {"type": "call:reject", "from_user_id": tid_int, "reason": "blocked"})
+                        await hub.send_to_users([uid], {"type": "call:reject", "from_user_id": tid_int, "reason": "blocked" if blocked else "privacy"})
                     hub.active_calls.pop(pair_key, None)
                     continue
 

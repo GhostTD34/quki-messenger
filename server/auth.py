@@ -65,7 +65,12 @@ def dummy_verify_password(password: str) -> None:
     verify_password(password, _DUMMY_HASH)
 
 
-def create_token(user_id: int, username: str, token_version: int = 0) -> str:
+def create_token(
+    user_id: int,
+    username: str,
+    token_version: int = 0,
+    session_id: Optional[str] = None,
+) -> str:
     now = int(time.time())
     payload = {
         "uid": user_id,
@@ -74,6 +79,8 @@ def create_token(user_id: int, username: str, token_version: int = 0) -> str:
         "iat": now,
         "exp": now + TOKEN_TTL_SECONDS,
     }
+    if session_id:
+        payload["sid"] = session_id
     raw = json.dumps(payload, separators=(",", ":")).encode("utf-8")
     b64 = base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
     sig = hmac.new(SECRET_KEY, b64.encode("ascii"), hashlib.sha256).digest()

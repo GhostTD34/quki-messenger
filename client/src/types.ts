@@ -13,6 +13,11 @@ export interface User {
   theme_accent: string;
   privacy_last_seen?: 'everyone' | 'close_friends' | 'nobody';
   privacy_read_receipts?: boolean;
+  privacy_messages?: 'everyone' | 'followers' | 'close_friends' | 'nobody';
+  privacy_calls?: 'everyone' | 'followers' | 'close_friends' | 'nobody';
+  privacy_groups?: 'everyone' | 'followers' | 'close_friends' | 'nobody';
+  privacy_stories?: 'everyone' | 'followers' | 'close_friends';
+  privacy_typing?: boolean;
   is_blocked?: boolean;
   last_seen: number;
   online: boolean;
@@ -172,6 +177,15 @@ export interface NotificationItem {
 export interface StoryViewerItem {
   user: User;
   viewed_at: number;
+}
+
+export interface SessionItem {
+  id: string;
+  device_name: string;
+  ip_address: string;
+  created_at: number;
+  last_active_at: number;
+  is_current: boolean;
 }
 
 export type MainTab = 'chats' | 'feed' | 'clips' | 'explore' | 'profile' | 'settings';
