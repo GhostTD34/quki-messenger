@@ -31,3 +31,28 @@ services:
         sync: false
       - key: QUKI_SMTP_PASSWORD
         sync: false
+      # Optional persistent disk (requires paid Render plan):
+      # disk:
+      #   name: quki-data
+      #   mountPath: /var/data
+      #   sizeGB: 10
+      # - key: QUKI_DATA_DIR
+      #   value: /var/data
+      # Optional WebRTC TURN server (recommended for symmetric NAT / cellular calls)
+      - key: QUKI_ICE_SERVERS_JSON
+        sync: false
+      - key: QUKI_TURN_URLS
+        sync: false
+      - key: QUKI_TURN_USERNAME
+        sync: false
+      - key: QUKI_TURN_CREDENTIAL
+        sync: false
+      - key: QUKI_TURN_SECRET
+        sync: false
+      # Optional Web Push (VAPID)
+      - key: QUKI_VAPID_PUBLIC_KEY
+        sync: false
+      - key: QUKI_VAPID_PRIVATE_KEY
+        sync: false
+      - key: QUKI_VAPID_SUBJECT
+        sync: false

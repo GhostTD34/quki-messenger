@@ -1,5 +1,8 @@
 import asyncio
 import base64
+import hashlib
+import hmac
+import html
 import json
 import math
 import mimetypes
@@ -29,9 +32,15 @@ from fastapi import (
     WebSocketDisconnect,
 )
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, PlainTextResponse
+from fastapi.responses import FileResponse, HTMLResponse, PlainTextResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
+
+try:
+    from pywebpush import WebPushException, webpush
+except ImportError:
+    webpush = None
+    WebPushException = Exception
 
 from .auth import (
     create_action_token,
@@ -62,7 +71,12 @@ from .otp import (
 from .seed_media import ensure_seed_media
 
 BUNDLED_UPLOADS_DIR = ROOT_DIR / "uploads"
-UPLOADS_DIR = Path(os.environ.get("QUKI_UPLOADS_DIR", str(BUNDLED_UPLOADS_DIR)))
+if os.environ.get("QUKI_UPLOADS_DIR"):
+    UPLOADS_DIR = Path(os.environ["QUKI_UPLOADS_DIR"])
+elif os.environ.get("QUKI_DATA_DIR"):
+    UPLOADS_DIR = DATA_DIR / "uploads"
+else:
+    UPLOADS_DIR = BUNDLED_UPLOADS_DIR
 SECRET_MEDIA_DIR = DATA_DIR / "secret_media"
 DIST_DIR = ROOT_DIR / "client" / "dist"
 ASSETS_DIR = ROOT_DIR / "client" / "public" / "assets"
@@ -171,18 +185,44 @@ app.add_middleware(
 )
 
 
+def _is_https_request(request: Request) -> bool:
+    return request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https"
+
+
+def _set_media_auth_cookie(response: Response, request: Request, token: str) -> None:
+    if not token:
+        return
+    response.set_cookie(
+        "quki_media_auth",
+        token,
+        path="/uploads",
+        httponly=True,
+        samesite="lax",
+        secure=_is_https_request(request),
+        max_age=30 * 86400,
+    )
+
+
 @app.middleware("http")
 async def _security_headers_middleware(request: Request, call_next):
     resp = await call_next(request)
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
-    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+    if _is_https_request(request):
         resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
     if request.url.path.startswith("/api/"):
         resp.headers["Cache-Control"] = "no-store"
     if request.url.path.startswith("/uploads/"):
         resp.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
+    if request.url.path in {"/api/auth/logout", "/api/users/me/delete"}:
+        resp.delete_cookie("quki_media_auth", path="/uploads")
+    else:
+        auth_hdr = request.headers.get("authorization", "")
+        if auth_hdr.startswith("Bearer ") and resp.status_code < 400:
+            bearer_tok = auth_hdr.split(" ", 1)[1].strip()
+            if bearer_tok and request.cookies.get("quki_media_auth") != bearer_tok:
+                _set_media_auth_cookie(resp, request, bearer_tok)
     return resp
 
 
@@ -586,38 +626,47 @@ def _create_notification(
     }
 
 
-def get_current_user(authorization: Optional[str] = Header(default=None)):
-    if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Требуется авторизация")
-    token = authorization.split(" ", 1)[1].strip()
+def _authenticate_token(token: str) -> Optional[dict]:
+    if not token:
+        return None
     payload = verify_token(token)
     if not payload:
-        raise HTTPException(status_code=401, detail="Недействительный токен")
+        return None
     sid = payload.get("sid")
     now = int(time.time())
     with db_conn() as conn:
         user = conn.execute("SELECT * FROM users WHERE id=?", (payload["uid"],)).fetchone()
         if not user:
-            raise HTTPException(status_code=401, detail="Пользователь не найден")
+            return None
         if payload.get("u") is not None and payload.get("u") != user["username"]:
-            raise HTTPException(status_code=401, detail="Сессия устарела — войдите заново")
+            return None
         if int(payload.get("tv", 0)) != int(_row_get(user, "token_version", 0) or 0):
-            raise HTTPException(status_code=401, detail="Сессия отозвана — войдите заново")
+            return None
         if "iat" in payload and int(payload["iat"]) < int(user["created_at"]):
-            raise HTTPException(status_code=401, detail="Сессия недействительна — войдите заново")
+            return None
         if sid:
             srow = conn.execute(
                 "SELECT revoked, last_active_at FROM user_sessions WHERE id=? AND user_id=?",
                 (sid, user["id"]),
             ).fetchone()
             if not srow or int(srow["revoked"] or 0) == 1:
-                raise HTTPException(status_code=401, detail="Сессия завершена — войдите заново")
+                return None
             if now - int(srow["last_active_at"] or 0) > 60:
                 conn.execute("UPDATE user_sessions SET last_active_at=? WHERE id=?", (now, sid))
                 conn.commit()
     res = dict(user)
     res["_sid"] = sid
     return res
+
+
+def get_current_user(authorization: Optional[str] = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(status_code=401, detail="Требуется авторизация")
+    token = authorization.split(" ", 1)[1].strip()
+    user = _authenticate_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Недействительный токен или сессия завершена")
+    return user
 
 
 def _require_chat_member(conn, chat_id: int, user_id: int):
@@ -821,7 +870,118 @@ async def _save_upload(
     target_dir.mkdir(parents=True, exist_ok=True)
     dest = target_dir / safe_name
     await asyncio.to_thread(dest.write_bytes, content)
-    return f"/uploads/{subdir}/{safe_name}", mtype
+    if mtype in {"audio", "video"}:
+        dest = await _transcode_for_safari(dest, mtype)
+    return f"/uploads/{subdir}/{dest.name}", mtype
+
+
+async def _transcode_for_safari(dest: Path, mtype: str) -> Path:
+    if dest.suffix.lower() not in {".webm", ".ogg"}:
+        return dest
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return dest
+    if mtype == "audio":
+        out = dest.with_suffix(".m4a")
+        cmd = [ffmpeg, "-y", "-i", str(dest), "-vn", "-c:a", "aac", "-b:a", "64k", "-movflags", "+faststart", str(out)]
+        timeout = 25
+    elif mtype == "video":
+        out = dest.with_suffix(".mp4")
+        cmd = [
+            ffmpeg, "-y", "-i", str(dest),
+            "-c:v", "libx264", "-preset", "veryfast", "-crf", "25", "-pix_fmt", "yuv420p",
+            "-c:a", "aac", "-b:a", "96k", "-movflags", "+faststart", str(out),
+        ]
+        timeout = 45
+    else:
+        return dest
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            *cmd,
+            stdout=asyncio.subprocess.DEVNULL,
+            stderr=asyncio.subprocess.DEVNULL,
+        )
+        await asyncio.wait_for(proc.wait(), timeout=timeout)
+        if proc.returncode == 0 and out.exists() and out.stat().st_size > 0:
+            try:
+                dest.unlink(missing_ok=True)
+            except Exception:
+                pass
+            return out
+        try:
+            out.unlink(missing_ok=True)
+        except Exception:
+            pass
+    except Exception:
+        try:
+            out.unlink(missing_ok=True)
+        except Exception:
+            pass
+    return dest
+
+
+def _vapid_config() -> tuple[str, str, str]:
+    pub = (os.environ.get("QUKI_VAPID_PUBLIC_KEY") or "").strip()
+    priv = (os.environ.get("QUKI_VAPID_PRIVATE_KEY") or "").strip()
+    subj = (os.environ.get("QUKI_VAPID_SUBJECT") or "mailto:noreply@quki.app").strip()
+    return pub, priv, subj
+
+
+def _send_push_sync(user_ids: List[int], title: str, body: str, url: str = "/", tag: str = "quki") -> None:
+    pub, priv, subj = _vapid_config()
+    if webpush is None or not pub or not priv or not user_ids:
+        return
+    placeholders = ",".join("?" for _ in user_ids)
+    with db_conn() as conn:
+        rows = conn.execute(
+            f"SELECT id, endpoint, p256dh, auth FROM push_subscriptions WHERE user_id IN ({placeholders})",
+            tuple(user_ids),
+        ).fetchall()
+    if not rows:
+        return
+    payload = json.dumps({"title": title[:80], "body": body[:160], "url": url, "tag": tag})
+    dead_ids: List[int] = []
+    for r in rows:
+        try:
+            webpush(
+                subscription_info={
+                    "endpoint": r["endpoint"],
+                    "keys": {"p256dh": r["p256dh"], "auth": r["auth"]},
+                },
+                data=payload,
+                vapid_private_key=priv,
+                vapid_claims={"sub": subj},
+                ttl=300,
+            )
+        except WebPushException as exc:
+            resp_obj = getattr(exc, "response", None)
+            if resp_obj is not None and getattr(resp_obj, "status_code", 0) in {404, 410}:
+                dead_ids.append(r["id"])
+        except Exception:
+            pass
+    if dead_ids:
+        with db_conn() as conn:
+            conn.executemany("DELETE FROM push_subscriptions WHERE id=?", [(i,) for i in dead_ids])
+            conn.commit()
+
+
+def _dispatch_web_push(user_ids: List[int], title: str, body: str, url: str = "/", tag: str = "quki") -> None:
+    pub, priv, _ = _vapid_config()
+    if webpush is None or not pub or not priv:
+        return
+    offline_ids = [u for u in set(user_ids) if not hub.user_sockets.get(u)]
+    if not offline_ids:
+        return
+    try:
+        asyncio.create_task(asyncio.to_thread(_send_push_sync, offline_ids, title, body, url, tag))
+    except RuntimeError:
+        pass
+
+
+    return
+
+
+
 
 
 def _enrich_post(conn, row, viewer_id: int) -> dict:
@@ -1302,6 +1462,7 @@ def register_verify_email_code(req: VerifyCodeReq, request: Request):
 @app.post("/api/auth/register")
 async def register(
     request: Request,
+    response: Response,
     phone: str = Form(default=""),
     email: str = Form(...),
     phone_proof: str = Form(default=""),
@@ -1410,6 +1571,7 @@ async def register(
             sid = _create_session(conn, uid, request)
             user = conn.execute("SELECT * FROM users WHERE id=?", (uid,)).fetchone()
             token = create_token(uid, norm_username, 0, session_id=sid)
+            _set_media_auth_cookie(response, request, token)
             return {"token": token, "user": _user_brief(user, uid, conn)}
     except HTTPException:
         _remove_local_upload(avatar_url)
@@ -1467,7 +1629,7 @@ def login_verify_code(req: LoginVerifyReq, request: Request):
 
 
 @app.post("/api/auth/login/complete")
-def login_complete(req: LoginCompleteReq, request: Request):
+def login_complete(req: LoginCompleteReq, request: Request, response: Response):
     _check_auth_rate(request, limit=20)
     tok = verify_action_token(req.login_proof, "login_2fa")
     if not tok:
@@ -1478,11 +1640,12 @@ def login_complete(req: LoginCompleteReq, request: Request):
             raise HTTPException(status_code=401, detail="Неверный пароль")
         sid = _create_session(conn, user["id"], request)
         token = create_token(user["id"], user["username"], int(_row_get(user, "token_version", 0) or 0), session_id=sid)
+        _set_media_auth_cookie(response, request, token)
         return {"token": token, "user": _user_brief(user, user["id"], conn)}
 
 
 @app.post("/api/auth/login")
-async def login_password(req: LoginReq, request: Request):
+async def login_password(req: LoginReq, request: Request, response: Response):
     """Unified password login (accepts phone, email, @username, or dev account 123456)."""
     _check_auth_rate(request, limit=20)
     raw = (req.identifier or req.email or "").strip()
@@ -1517,6 +1680,7 @@ async def login_password(req: LoginReq, request: Request):
     with db_conn() as conn:
         sid = _create_session(conn, user["id"], request)
         token = create_token(user["id"], user["username"], tv, session_id=sid)
+        _set_media_auth_cookie(response, request, token)
         return {"token": token, "user": _user_brief(user, user["id"], conn)}
 
 
@@ -1683,7 +1847,7 @@ def forgot_verify_code(req: ForgotVerifyReq, request: Request):
 
 
 @app.post("/api/auth/forgot/reset")
-async def forgot_reset_password(req: ForgotResetReq, request: Request):
+async def forgot_reset_password(req: ForgotResetReq, request: Request, response: Response):
     _check_auth_rate(request, limit=15)
     if len(req.new_password) < 6 or len(req.new_password) > 128 or not req.new_password.strip():
         raise HTTPException(status_code=400, detail="Пароль: от 6 до 128 символов (не из одних пробелов)")
@@ -1708,6 +1872,7 @@ async def forgot_reset_password(req: ForgotResetReq, request: Request):
         token = create_token(updated["id"], updated["username"], new_tv, session_id=new_sid)
         user_data = _user_brief(updated, updated["id"], conn)
     await hub.disconnect_user(user["id"])
+    _set_media_auth_cookie(response, request, token)
     return {"token": token, "user": user_data}
 
 
@@ -2291,6 +2456,7 @@ async def toggle_follow(target_id: int, user=Depends(get_current_user)):
         count = conn.execute("SELECT COUNT(*) FROM follows WHERE following_id=?", (target_id,)).fetchone()[0]
     if notif:
         await hub.send_to_users([target_id], {"type": "notification:new", "notification": notif})
+        _dispatch_web_push([target_id], "Новый подписчик", f"{user['display_name']} подписался(-ась) на вас", f"/u/{user['username']}", f"follow-{user['id']}")
     return {"following": following, "followers_count": count}
 
 
@@ -2749,6 +2915,7 @@ async def toggle_like(post_id: int, user=Depends(get_current_user)):
         count = conn.execute("SELECT COUNT(*) FROM post_likes WHERE post_id=?", (post_id,)).fetchone()[0]
     if notif and owner_id:
         await hub.send_to_users([owner_id], {"type": "notification:new", "notification": notif})
+        _dispatch_web_push([owner_id], "Новый лайк", f"{user['display_name']} оценил(а) вашу публикацию", f"/post/{post_id}", f"post-{post_id}")
     return {"liked": liked, "likes_count": count}
 
 
@@ -2850,6 +3017,7 @@ async def add_comment(post_id: int, req: CommentReq, user=Depends(get_current_us
         conn.close()
     if notif and owner_id:
         await hub.send_to_users([owner_id], {"type": "notification:new", "notification": notif})
+        _dispatch_web_push([owner_id], f"Комментарий от {user['display_name']}", txt[:120], f"/post/{post_id}", f"post-{post_id}")
     return {
         "comment": {
             "id": cid,
@@ -3514,11 +3682,23 @@ async def send_message(
         conn.commit()
         msg_row = conn.execute("SELECT * FROM messages WHERE id=?", (mid,)).fetchone()
         member_ids = _chat_member_ids(conn, chat_id)
+        muted_rows = conn.execute("SELECT user_id FROM chat_members WHERE chat_id=? AND muted=1", (chat_id,)).fetchall()
+        muted_ids = {r["user_id"] for r in muted_rows}
+        push_targets = [m for m in member_ids if m != user["id"] and m not in muted_ids]
+        chat_title = chat["title"] if chat["type"] in {"group", "channel"} else user["display_name"]
         msg_data = _enrich_message(conn, msg_row, user["id"])
     finally:
         conn.close()
 
     await hub.send_to_users(member_ids, {"type": "message:new", "chat_id": chat_id, "message": _sanitize_broadcast(msg_data)})
+    if push_targets:
+        _dispatch_web_push(
+            push_targets,
+            chat_title or user["display_name"],
+            clean_text[:120] or "Новое сообщение",
+            f"/chat/{chat_id}",
+            f"chat-{chat_id}",
+        )
     return {"message": msg_data}
 
 
@@ -4015,12 +4195,190 @@ async def websocket_endpoint(
         await hub.disconnect(uid, ws)
 
 
-# -------------------- Static & SPA Routes (legacy web/ disconnected) --------------------
-app.mount("/uploads", StaticFiles(directory=str(UPLOADS_DIR)), name="uploads")
+# -------------------- WebRTC TURN / ICE & Web Push API --------------------
+@app.get("/api/rtc/ice-servers")
+def get_rtc_ice_servers(user=Depends(get_current_user)):
+    ice_servers: List[dict] = [
+        {"urls": "stun:stun.l.google.com:19302"},
+        {"urls": "stun:stun1.l.google.com:19302"},
+        {"urls": "stun:stun.cloudflare.com:3478"},
+    ]
+    custom_turn = False
+    raw_json = (os.environ.get("QUKI_ICE_SERVERS_JSON") or "").strip()
+    if raw_json:
+        try:
+            parsed = json.loads(raw_json)
+            if isinstance(parsed, list) and parsed:
+                ice_servers.extend(parsed)
+                custom_turn = True
+        except Exception:
+            pass
+    if not custom_turn:
+        raw_urls = (os.environ.get("QUKI_TURN_URLS") or "").strip()
+        if raw_urls:
+            urls = [u.strip() for u in raw_urls.split(",") if u.strip()]
+            secret = (os.environ.get("QUKI_TURN_SECRET") or "").strip()
+            uname = (os.environ.get("QUKI_TURN_USERNAME") or "").strip()
+            cred = (os.environ.get("QUKI_TURN_CREDENTIAL") or "").strip()
+            if urls and secret:
+                ts_user = f"{int(time.time()) + 3600}:{user['id']}"
+                hmac_cred = base64.b64encode(
+                    hmac.new(secret.encode("utf-8"), ts_user.encode("utf-8"), hashlib.sha1).digest()
+                ).decode("ascii")
+                ice_servers.append({"urls": urls, "username": ts_user, "credential": hmac_cred})
+                custom_turn = True
+            elif urls and uname and cred:
+                ice_servers.append({"urls": urls, "username": uname, "credential": cred})
+                custom_turn = True
+    if not custom_turn:
+        ice_servers.extend([
+            {"urls": "turn:openrelay.metered.ca:80", "username": "openrelayproject", "credential": "openrelayproject"},
+            {"urls": "turn:openrelay.metered.ca:443", "username": "openrelayproject", "credential": "openrelayproject"},
+            {"urls": "turn:openrelay.metered.ca:443?transport=tcp", "username": "openrelayproject", "credential": "openrelayproject"},
+            {"urls": "turns:openrelay.metered.ca:443", "username": "openrelayproject", "credential": "openrelayproject"},
+        ])
+    return {"iceServers": ice_servers, "custom_turn": custom_turn}
+
+
+@app.get("/api/push/vapid-public-key")
+def get_vapid_public_key():
+    pub, priv, _ = _vapid_config()
+    return {"enabled": bool(pub and priv and webpush is not None), "public_key": pub}
+
+
+class PushSubReq(BaseModel):
+    endpoint: str
+    p256dh: str
+    auth: str
+
+
+@app.post("/api/push/subscribe")
+def push_subscribe(req: PushSubReq, request: Request, user=Depends(get_current_user)):
+    ep = (req.endpoint or "").strip()
+    p256 = (req.p256dh or "").strip()
+    auth_key = (req.auth or "").strip()
+    if not ep.startswith("https://") or not p256 or not auth_key:
+        raise HTTPException(status_code=400, detail="Некорректная push-подписка")
+    ua = (request.headers.get("user-agent") or "")[:240]
+    now = int(time.time())
+    with db_conn() as conn:
+        conn.execute(
+            """
+            INSERT INTO push_subscriptions(user_id, endpoint, p256dh, auth, user_agent, created_at)
+            VALUES (?,?,?,?,?,?)
+            ON CONFLICT(endpoint) DO UPDATE SET
+                user_id=excluded.user_id,
+                p256dh=excluded.p256dh,
+                auth=excluded.auth,
+                user_agent=excluded.user_agent
+            """,
+            (user["id"], ep[:1000], p256[:256], auth_key[:256], ua, now),
+        )
+        conn.commit()
+    return {"ok": True}
+
+
+class PushUnsubReq(BaseModel):
+    endpoint: str
+
+
+@app.delete("/api/push/subscribe")
+def push_unsubscribe(req: PushUnsubReq, user=Depends(get_current_user)):
+    ep = (req.endpoint or "").strip()
+    if ep:
+        with db_conn() as conn:
+            conn.execute("DELETE FROM push_subscriptions WHERE user_id=? AND endpoint=?", (user["id"], ep))
+            conn.commit()
+    return {"ok": True}
+
+
+# -------------------- Authenticated Uploads, Static & SPA Routes --------------------
+@app.get("/uploads/{subdir}/{filename:path}")
+def serve_upload(subdir: str, filename: str, request: Request):
+    if subdir not in {"avatars", "posts", "stories", "chat", "seed"}:
+        raise HTTPException(status_code=404, detail="Not found")
+    base = (UPLOADS_DIR / subdir).resolve()
+    target = (base / filename).resolve()
+    if not target.is_relative_to(base) or not target.is_file():
+        raise HTTPException(status_code=404, detail="Not found")
+    if subdir in {"avatars", "posts", "seed"}:
+        return FileResponse(target, headers={"Cache-Control": "public, max-age=86400"})
+
+    # Private media (chat / stories) requires authentication + ACL check
+    auth_hdr = request.headers.get("authorization", "")
+    token = auth_hdr.split(" ", 1)[1].strip() if auth_hdr.startswith("Bearer ") else (request.cookies.get("quki_media_auth") or "")
+    user = _authenticate_token(token)
+    if not user:
+        raise HTTPException(status_code=401, detail="Требуется авторизация")
+    uid = user["id"]
+    url_path = f"/uploads/{subdir}/{filename}"
+    with db_conn() as conn:
+        if subdir == "chat":
+            chat_rows = conn.execute(
+                "SELECT DISTINCT chat_id FROM messages WHERE media_url=? AND is_deleted=0",
+                (url_path,),
+            ).fetchall()
+            if not chat_rows:
+                raise HTTPException(status_code=404, detail="Not found")
+            allowed = any(
+                conn.execute(
+                    "SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?",
+                    (r["chat_id"], uid),
+                ).fetchone()
+                is not None
+                for r in chat_rows
+            )
+            if not allowed:
+                raise HTTPException(status_code=403, detail="Нет доступа")
+        else:
+            srow = conn.execute("SELECT * FROM stories WHERE media_url=? ORDER BY id DESC LIMIT 1", (url_path,)).fetchone()
+            if not srow:
+                raise HTTPException(status_code=404, detail="Not found")
+            allowed = srow["user_id"] == uid
+            if not allowed:
+                in_reply_chat = conn.execute(
+                    """
+                    SELECT 1 FROM messages m
+                    JOIN chat_members cm ON cm.chat_id = m.chat_id
+                    WHERE m.story_id=? AND m.is_deleted=0 AND cm.user_id=?
+                    LIMIT 1
+                    """,
+                    (srow["id"], uid),
+                ).fetchone() is not None
+                if in_reply_chat:
+                    allowed = True
+            if not allowed:
+                owner = conn.execute("SELECT * FROM users WHERE id=?", (srow["user_id"],)).fetchone()
+                if (
+                    owner
+                    and not _is_blocked(conn, uid, srow["user_id"])
+                    and _check_privacy_rule(conn, owner, uid, "privacy_stories")
+                    and (not srow["close_friends_only"] or _is_close_friend(conn, srow["user_id"], uid))
+                ):
+                    allowed = True
+            if not allowed:
+                raise HTTPException(status_code=403, detail="Нет доступа")
+    return FileResponse(target, headers={"Cache-Control": "private, max-age=3600"})
+
+
 if (DIST_DIR / "assets").exists():
     app.mount("/assets", StaticFiles(directory=str(DIST_DIR / "assets")), name="assets")
 elif ASSETS_DIR.exists():
     app.mount("/assets", StaticFiles(directory=str(ASSETS_DIR)), name="assets")
+
+
+@app.get("/sw.js")
+def service_worker():
+    p = DIST_DIR / "sw.js"
+    if not p.exists():
+        p = ROOT_DIR / "client" / "public" / "sw.js"
+    if not p.exists():
+        raise HTTPException(status_code=404, detail="Not found")
+    return FileResponse(
+        p,
+        media_type="application/javascript",
+        headers={"Service-Worker-Allowed": "/", "Cache-Control": "no-cache"},
+    )
 
 
 @app.get("/manifest.json")
@@ -4029,6 +4387,79 @@ def manifest():
     if not p.exists():
         raise HTTPException(status_code=503, detail="Frontend not built. Run: cd client && npm run build")
     return FileResponse(p)
+
+
+def _render_index_with_og(request: Request, full_path: str):
+    index_path = DIST_DIR / "index.html"
+    if not index_path.exists():
+        return PlainTextResponse("Frontend not built. Run: cd client && npm run build", status_code=503)
+    clean = (full_path or "").strip("/")
+    og_meta = None
+    origin = str(request.base_url).rstrip("/")
+
+    post_m = re.match(r"^(?:post|p)/(\d+)$", clean)
+    user_m = re.match(r"^u/([^/]+)$", clean)
+    if post_m:
+        pid = int(post_m.group(1))
+        if 1 <= pid <= MAX_SQLITE_ID:
+            with db_conn() as conn:
+                prow = conn.execute(
+                    "SELECT p.id, p.caption, p.media_url, p.media_type, u.username, u.display_name FROM posts p JOIN users u ON u.id=p.user_id WHERE p.id=?",
+                    (pid,),
+                ).fetchone()
+                if prow:
+                    img = prow["media_url"] if prow["media_type"] == "image" else "/assets/icon-512.png"
+                    abs_img = img if img.startswith("http") else f"{origin}{img}"
+                    og_meta = {
+                        "type": "article",
+                        "title": f"{prow['display_name']} (@{prow['username']}) в Quki",
+                        "description": (prow["caption"] or "Публикация в Quki Messenger")[:180],
+                        "image": abs_img,
+                        "url": f"{origin}/post/{pid}",
+                    }
+    elif user_m:
+        uname = user_m.group(1).strip().lower()
+        with db_conn() as conn:
+            urow = conn.execute(
+                "SELECT username, display_name, bio, avatar_url FROM users WHERE lower(username)=?",
+                (uname,),
+            ).fetchone()
+            if urow:
+                av = urow["avatar_url"] or "/assets/icon-512.png"
+                abs_av = av if av.startswith("http") else f"{origin}{av}"
+                og_meta = {
+                    "type": "profile",
+                    "title": f"{urow['display_name']} (@{urow['username']}) · Quki",
+                    "description": (urow["bio"] or "Профиль в Quki Messenger")[:180],
+                    "image": abs_av,
+                    "url": f"{origin}/u/{urow['username']}",
+                }
+
+    if not og_meta:
+        return FileResponse(index_path)
+
+    page = index_path.read_text(encoding="utf-8")
+    t_esc = html.escape(og_meta["title"], quote=True)
+    d_esc = html.escape(og_meta["description"], quote=True)
+    i_esc = html.escape(og_meta["image"], quote=True)
+    u_esc = html.escape(og_meta["url"], quote=True)
+    ty_esc = html.escape(og_meta["type"], quote=True)
+    og_tags = (
+        f'<meta property="og:site_name" content="Quki" />\n'
+        f'    <meta property="og:type" content="{ty_esc}" />\n'
+        f'    <meta property="og:title" content="{t_esc}" />\n'
+        f'    <meta property="og:description" content="{d_esc}" />\n'
+        f'    <meta property="og:image" content="{i_esc}" />\n'
+        f'    <meta property="og:url" content="{u_esc}" />\n'
+        f'    <meta name="twitter:card" content="summary_large_image" />\n'
+        f'    <meta name="twitter:title" content="{t_esc}" />\n'
+        f'    <meta name="twitter:description" content="{d_esc}" />\n'
+        f'    <meta name="twitter:image" content="{i_esc}" />'
+    )
+    page = re.sub(r"<title>.*?</title>", f"<title>{t_esc}</title>", page, count=1, flags=re.S)
+    page = re.sub(r'\s*<meta\s+(?:property="og:[^"]*"|name="twitter:[^"]*")[^>]*/>', "", page)
+    page = page.replace("</head>", f"    {og_tags}\n  </head>", 1)
+    return HTMLResponse(content=page)
 
 
 @app.get("/")
@@ -4040,10 +4471,7 @@ def index():
 
 
 @app.get("/{full_path:path}")
-def spa_fallback(full_path: str):
+def spa_fallback(request: Request, full_path: str):
     if full_path in {"api", "ws"} or full_path.startswith(("api/", "ws/", "uploads/", "assets/")):
         raise HTTPException(status_code=404, detail="Not found")
-    p = DIST_DIR / "index.html"
-    if not p.exists():
-        return PlainTextResponse("Frontend not built. Run: cd client && npm run build", status_code=503)
-    return FileResponse(p)
+    return _render_index_with_og(request, full_path)

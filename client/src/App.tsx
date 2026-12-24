@@ -13,6 +13,7 @@ import {
   type QukiPrefs,
 } from './lib/prefs';
 import { parseRoute, syncBrowserUrl, type AppRoute } from './lib/router';
+import { subscribeWebPush, unsubscribeWebPush } from './lib/push';
 import type {
   Chat,
   ChatFolder,
@@ -29,13 +30,23 @@ import { AppNav } from './components/AppNav';
 import { ChatSidebar } from './components/ChatSidebar';
 import { ChatWindow } from './components/ChatWindow';
 import { FeedView, MinimalPostItem } from './components/FeedView';
-import { ClipsView } from './components/ClipsView';
-import { ExploreView } from './components/ExploreView';
-import { ProfileView } from './components/ProfileView';
-import { SettingsView } from './components/SettingsView';
-import { StoryViewer } from './components/StoryViewer';
-import { CallOverlay, type CallSession } from './components/CallOverlay';
-import { WatchTogetherOverlay } from './components/WatchTogetherOverlay';
+import type { CallSession } from './components/CallOverlay';
+
+const ClipsView = React.lazy(() => import('./components/ClipsView').then((m) => ({ default: m.ClipsView })));
+const ExploreView = React.lazy(() => import('./components/ExploreView').then((m) => ({ default: m.ExploreView })));
+const ProfileView = React.lazy(() => import('./components/ProfileView').then((m) => ({ default: m.ProfileView })));
+const SettingsView = React.lazy(() => import('./components/SettingsView').then((m) => ({ default: m.SettingsView })));
+const StoryViewer = React.lazy(() => import('./components/StoryViewer').then((m) => ({ default: m.StoryViewer })));
+const CallOverlay = React.lazy(() => import('./components/CallOverlay').then((m) => ({ default: m.CallOverlay })));
+const WatchTogetherOverlay = React.lazy(() =>
+  import('./components/WatchTogetherOverlay').then((m) => ({ default: m.WatchTogetherOverlay }))
+);
+
+const LazyFallback = () => (
+  <div className="flex-1 flex items-center justify-center">
+    <div className="w-5 h-5 rounded-full border-2 border-tg-border border-t-tg-accent animate-spin" />
+  </div>
+);
 import {
   CloseFriendsModal,
   CommentsModal,
@@ -372,6 +383,13 @@ export default function App() {
         setDark(applyPrefsToDom(next));
       }
       socket.connect();
+      if (
+        getPrefs().webNotifications &&
+        typeof Notification !== 'undefined' &&
+        Notification.permission === 'granted'
+      ) {
+        subscribeWebPush().catch(() => {});
+      }
       const results = await Promise.allSettled([
         refreshChats(),
         refreshPosts('feed'),
@@ -902,6 +920,7 @@ export default function App() {
 
   const handleLogout = useCallback(() => {
     if (getToken()) {
+      unsubscribeWebPush().catch(() => {});
       api('/api/auth/logout', { method: 'POST' }).catch(() => {});
     }
     socket.disconnect();
@@ -1274,119 +1293,127 @@ export default function App() {
             )}
 
             {activeTab === 'clips' && (
-              <ClipsView
-                me={user}
-                posts={posts}
-                onUpdatePost={updatePostInState}
-                onFollowToggle={updateFollowInPosts}
-                onOpenProfile={(uname) => openProfile(uname)}
-                onOpenComments={(p) => setCommentsPost(p)}
-                onShareToChat={(p) => setSharePost(p)}
-                onCreateClip={() => setCreatePostMode('clip')}
-                onToast={showToast}
-              />
+              <React.Suspense fallback={<LazyFallback />}>
+                <ClipsView
+                  me={user}
+                  posts={posts}
+                  onUpdatePost={updatePostInState}
+                  onFollowToggle={updateFollowInPosts}
+                  onOpenProfile={(uname) => openProfile(uname)}
+                  onOpenComments={(p) => setCommentsPost(p)}
+                  onShareToChat={(p) => setSharePost(p)}
+                  onCreateClip={() => setCreatePostMode('clip')}
+                  onToast={showToast}
+                />
+              </React.Suspense>
             )}
 
             {activeTab === 'explore' && (
-              <ExploreView
-                me={user}
-                users={users}
-                posts={posts}
-                initialQuery={exploreInitialQuery}
-                onBackToFeed={() => setActiveTab('feed')}
-                onRefreshUsers={refreshUsers}
-                onFollowToggle={updateFollowInPosts}
-                onStartDm={startDm}
-                onOpenProfile={(uname) => openProfile(uname)}
-                onOpenPostModal={(p) => setLightboxPost(p)}
-                onToast={showToast}
-              />
+              <React.Suspense fallback={<LazyFallback />}>
+                <ExploreView
+                  me={user}
+                  users={users}
+                  posts={posts}
+                  initialQuery={exploreInitialQuery}
+                  onBackToFeed={() => setActiveTab('feed')}
+                  onRefreshUsers={refreshUsers}
+                  onFollowToggle={updateFollowInPosts}
+                  onStartDm={startDm}
+                  onOpenProfile={(uname) => openProfile(uname)}
+                  onOpenPostModal={(p) => setLightboxPost(p)}
+                  onToast={showToast}
+                />
+              </React.Suspense>
             )}
 
             {activeTab === 'profile' && (
-              <ProfileView
-                username={profileUsername || user.username}
-                initialTab={profileInitialTab}
-                globalPosts={posts}
-                storyGroups={storyGroups}
-                unreadNotifs={unreadNotifs}
-                onBack={() => setActiveTab(prevTab)}
-                onOpenNotifications={() => setNotificationsOpen(true)}
-                onOpenSettings={() => {
-                  setPrevTab('profile');
-                  setActiveTab('settings');
-                }}
-                onOpenStory={(idx) => setStoryViewerIdx(idx)}
-                onOpenFollowers={(uname) =>
-                  setUserListModal({
-                    title: 'Подписчики',
-                    endpoint: `/api/users/${encodeURIComponent(uname)}/followers`,
-                  })
-                }
-                onOpenFollowing={(uname) =>
-                  setUserListModal({
-                    title: 'Подписки',
-                    endpoint: `/api/users/${encodeURIComponent(uname)}/following`,
-                  })
-                }
-                onStartDm={startDm}
-                onOpenChannel={async (cid) => {
-                  await refreshChats();
-                  await selectChat(cid);
-                }}
-                onOpenPostModal={(p) => setLightboxPost(p)}
-                onEditProfile={(prof, onDone) => setEditProfileState({ profile: prof, onDone })}
-                onReportUser={(prof) =>
-                  setReportTarget({
-                    type: 'user',
-                    id: prof.id,
-                    label: `Профиль @${prof.username}`,
-                  })
-                }
-                onOpenCreate={() => setQuickCreateOpen(true)}
-                onToast={showToast}
-              />
+              <React.Suspense fallback={<LazyFallback />}>
+                <ProfileView
+                  username={profileUsername || user.username}
+                  initialTab={profileInitialTab}
+                  globalPosts={posts}
+                  storyGroups={storyGroups}
+                  unreadNotifs={unreadNotifs}
+                  onBack={() => setActiveTab(prevTab)}
+                  onOpenNotifications={() => setNotificationsOpen(true)}
+                  onOpenSettings={() => {
+                    setPrevTab('profile');
+                    setActiveTab('settings');
+                  }}
+                  onOpenStory={(idx) => setStoryViewerIdx(idx)}
+                  onOpenFollowers={(uname) =>
+                    setUserListModal({
+                      title: 'Подписчики',
+                      endpoint: `/api/users/${encodeURIComponent(uname)}/followers`,
+                    })
+                  }
+                  onOpenFollowing={(uname) =>
+                    setUserListModal({
+                      title: 'Подписки',
+                      endpoint: `/api/users/${encodeURIComponent(uname)}/following`,
+                    })
+                  }
+                  onStartDm={startDm}
+                  onOpenChannel={async (cid) => {
+                    await refreshChats();
+                    await selectChat(cid);
+                  }}
+                  onOpenPostModal={(p) => setLightboxPost(p)}
+                  onEditProfile={(prof, onDone) => setEditProfileState({ profile: prof, onDone })}
+                  onReportUser={(prof) =>
+                    setReportTarget({
+                      type: 'user',
+                      id: prof.id,
+                      label: `Профиль @${prof.username}`,
+                    })
+                  }
+                  onOpenCreate={() => setQuickCreateOpen(true)}
+                  onToast={showToast}
+                />
+              </React.Suspense>
             )}
 
             {activeTab === 'settings' && (
-              <SettingsView
-                me={user}
-                prefs={prefs}
-                chats={chats}
-                onBack={() => setActiveTab(prevTab)}
-                onUpdatePrefs={handleUpdatePrefs}
-                onUserUpdated={(updated) => setUser(updated)}
-                onEditProfile={() =>
-                  setEditProfileState({
-                    profile: user,
-                    onDone: () => {
-                      refreshChats();
-                      refreshPosts();
-                    },
-                  })
-                }
-                onOpenCloseFriends={() => setCloseFriendsOpen(true)}
-                onOpenSavedTab={() => openProfile(user.username, 'saved')}
-                onRefreshChats={refreshChats}
-                onClearDrafts={() => {
-                  setDraftsByChat(clearAllDrafts());
-                  showToast('Локальные черновики очищены');
-                }}
-                onResetPrefs={() => {
-                  const next = resetPrefs();
-                  setPrefs(next);
-                  setDark(applyPrefsToDom(next));
-                  setAppLocked(false);
-                  showToast('Настройки сброшены');
-                }}
-                onLockApp={() => {
-                  setPinEntry('');
-                  setPinError(false);
-                  setAppLocked(true);
-                }}
-                onLogout={handleLogout}
-                onToast={showToast}
-              />
+              <React.Suspense fallback={<LazyFallback />}>
+                <SettingsView
+                  me={user}
+                  prefs={prefs}
+                  chats={chats}
+                  onBack={() => setActiveTab(prevTab)}
+                  onUpdatePrefs={handleUpdatePrefs}
+                  onUserUpdated={(updated) => setUser(updated)}
+                  onEditProfile={() =>
+                    setEditProfileState({
+                      profile: user,
+                      onDone: () => {
+                        refreshChats();
+                        refreshPosts();
+                      },
+                    })
+                  }
+                  onOpenCloseFriends={() => setCloseFriendsOpen(true)}
+                  onOpenSavedTab={() => openProfile(user.username, 'saved')}
+                  onRefreshChats={refreshChats}
+                  onClearDrafts={() => {
+                    setDraftsByChat(clearAllDrafts());
+                    showToast('Локальные черновики очищены');
+                  }}
+                  onResetPrefs={() => {
+                    const next = resetPrefs();
+                    setPrefs(next);
+                    setDark(applyPrefsToDom(next));
+                    setAppLocked(false);
+                    showToast('Настройки сброшены');
+                  }}
+                  onLockApp={() => {
+                    setPinEntry('');
+                    setPinError(false);
+                    setAppLocked(true);
+                  }}
+                  onLogout={handleLogout}
+                  onToast={showToast}
+                />
+              </React.Suspense>
             )}
           </div>
         )}
@@ -1496,44 +1523,50 @@ export default function App() {
 
       {/* Fullscreen Overlays */}
       {storyViewerIdx !== null && storyGroups.length > 0 && (
-        <StoryViewer
-          me={user}
-          groups={storyGroups}
-          startGroupIndex={storyViewerIdx}
-          onClose={() => {
-            setStoryViewerIdx(null);
-            refreshStories();
-          }}
-          onToast={showToast}
-        />
+        <React.Suspense fallback={null}>
+          <StoryViewer
+            me={user}
+            groups={storyGroups}
+            startGroupIndex={storyViewerIdx}
+            onClose={() => {
+              setStoryViewerIdx(null);
+              refreshStories();
+            }}
+            onToast={showToast}
+          />
+        </React.Suspense>
       )}
 
       {callSession && (
-        <CallOverlay
-          key={`${callSession.peer.id}-${callSession.direction}-${callSession.video ? 'v' : 'a'}`}
-          session={callSession}
-          initialIce={
-            callSession.direction === 'incoming' ? earlyIceRef.current[callSession.peer.id] || [] : []
-          }
-          onClose={() => {
-            delete earlyIceRef.current[callSession.peer.id];
-            setCallSession(null);
-          }}
-          onCallLog={handleCallLog}
-          onToast={showToast}
-        />
+        <React.Suspense fallback={null}>
+          <CallOverlay
+            key={`${callSession.peer.id}-${callSession.direction}-${callSession.video ? 'v' : 'a'}`}
+            session={callSession}
+            initialIce={
+              callSession.direction === 'incoming' ? earlyIceRef.current[callSession.peer.id] || [] : []
+            }
+            onClose={() => {
+              delete earlyIceRef.current[callSession.peer.id];
+              setCallSession(null);
+            }}
+            onCallLog={handleCallLog}
+            onToast={showToast}
+          />
+        </React.Suspense>
       )}
 
       {watchChat && posts.length > 0 && (
-        <WatchTogetherOverlay
-          me={user}
-          chat={watchChat}
-          posts={posts}
-          messages={messagesByChat[watchChat.id] || []}
-          initialIndex={watchInitialIdx}
-          onClose={() => setWatchTogetherChatId(null)}
-          onToast={showToast}
-        />
+        <React.Suspense fallback={null}>
+          <WatchTogetherOverlay
+            me={user}
+            chat={watchChat}
+            posts={posts}
+            messages={messagesByChat[watchChat.id] || []}
+            initialIndex={watchInitialIdx}
+            onClose={() => setWatchTogetherChatId(null)}
+            onToast={showToast}
+          />
+        </React.Suspense>
       )}
 
       {/* Modals */}

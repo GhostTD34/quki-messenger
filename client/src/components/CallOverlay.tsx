@@ -10,7 +10,7 @@ import {
   VideoOff,
   Volume2,
 } from 'lucide-react';
-import { socket } from '../lib/api';
+import { api, socket } from '../lib/api';
 import { getPrefs } from '../lib/prefs';
 import {
   playCallBusy,
@@ -39,7 +39,7 @@ interface Props {
   onToast: (msg: string) => void;
 }
 
-const ICE_CONFIG: RTCConfiguration = {
+const DEFAULT_ICE_CONFIG: RTCConfiguration = {
   iceServers: [
     { urls: 'stun:stun.l.google.com:19302' },
     { urls: 'stun:stun1.l.google.com:19302' },
@@ -60,9 +60,27 @@ const ICE_CONFIG: RTCConfiguration = {
       username: 'openrelayproject',
       credential: 'openrelayproject',
     },
+    {
+      urls: 'turns:openrelay.metered.ca:443',
+      username: 'openrelayproject',
+      credential: 'openrelayproject',
+    },
   ],
   iceCandidatePoolSize: 6,
 };
+
+async function fetchIceConfig(): Promise<RTCConfiguration> {
+  try {
+    const res = await Promise.race([
+      api<{ iceServers: RTCIceServer[] }>('/api/rtc/ice-servers'),
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 2000)),
+    ]);
+    if (res && Array.isArray(res.iceServers) && res.iceServers.length > 0) {
+      return { iceServers: res.iceServers, iceCandidatePoolSize: 6 };
+    }
+  } catch {}
+  return DEFAULT_ICE_CONFIG;
+}
 
 // HD Voice Super-Wideband sample rate (24 kHz captures crisp harmonics up to 12 kHz)
 const TARGET_SR = 24000;
@@ -365,6 +383,7 @@ export const CallOverlay: React.FC<Props> = ({
   const wakeLockRef = useRef<any>(null);
   const mountedRef = useRef(true);
   const connectedSoundPlayedRef = useRef(false);
+  const restartingIceRef = useRef(0);
 
   useEffect(() => {
     mountedRef.current = true;
@@ -1096,8 +1115,33 @@ export const CallOverlay: React.FC<Props> = ({
     return c;
   };
 
+  const attemptIceRestart = async (pc: RTCPeerConnection) => {
+    const now = Date.now();
+    if (now - restartingIceRef.current < 10_000) return;
+    if (pc.signalingState !== 'stable') return;
+    restartingIceRef.current = now;
+    try {
+      const rawOffer = await pc.createOffer({ iceRestart: true });
+      const offer: RTCSessionDescriptionInit = {
+        type: rawOffer.type,
+        sdp: tuneSdpForHd(rawOffer.sdp),
+      };
+      try {
+        await pc.setLocalDescription(offer);
+      } catch {
+        await pc.setLocalDescription(rawOffer);
+      }
+      socket.send({
+        type: 'call:reoffer',
+        target_user_id: session.peer.id,
+        offer: pc.localDescription?.toJSON() || offer,
+      });
+    } catch {}
+  };
+
   const setupPeer = async (wantVideo: boolean): Promise<RTCPeerConnection> => {
-    const pc = new RTCPeerConnection(ICE_CONFIG);
+    const iceConfig = await fetchIceConfig();
+    const pc = new RTCPeerConnection(iceConfig);
     pcRef.current = pc;
 
     try {
@@ -1211,22 +1255,21 @@ export const CallOverlay: React.FC<Props> = ({
         handleIceConnected();
       } else if (s === 'disconnected') {
         if (!disconnectGraceTimerRef.current) {
-          try {
-            (pc as any).restartIce?.();
-          } catch {}
+          void attemptIceRestart(pc);
           disconnectGraceTimerRef.current = window.setTimeout(() => {
             disconnectGraceTimerRef.current = null;
             if (mountedRef.current && pc.iceConnectionState !== 'connected' && pc.iceConnectionState !== 'completed') {
               p2pConnectedRef.current = false;
               startRelay();
             }
-          }, 2500);
+          }, 4500);
         }
       } else if (s === 'failed') {
         if (disconnectGraceTimerRef.current) {
           window.clearTimeout(disconnectGraceTimerRef.current);
           disconnectGraceTimerRef.current = null;
         }
+        void attemptIceRestart(pc);
         p2pConnectedRef.current = false;
         startRelay();
       }
@@ -1452,6 +1495,18 @@ export const CallOverlay: React.FC<Props> = ({
       }
     }
   }, [status, session.direction]);
+
+  useEffect(() => {
+    if (session.direction !== 'outgoing' || status !== 'connecting') return;
+    const tid = window.setTimeout(() => {
+      if (mountedRef.current && statusRef.current === 'connecting') {
+        playCallBusy();
+        onToast('Абонент не отвечает');
+        endCallRef.current(true, 'none');
+      }
+    }, 45_000);
+    return () => window.clearTimeout(tid);
+  }, [session.direction, status]);
 
   useEffect(() => {
     if (status !== 'connected') return;

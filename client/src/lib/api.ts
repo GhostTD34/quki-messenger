@@ -45,7 +45,7 @@ export async function api<T = any>(path: string, options: RequestInit & { json?:
     body = JSON.stringify(options.json);
   }
 
-  const res = await fetch(path, { ...options, headers, body });
+  const res = await fetch(path, { ...options, headers, body, credentials: 'same-origin' });
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
     if (res.status === 401 && token && !path.startsWith('/api/auth/login') && !path.startsWith('/api/auth/register')) {

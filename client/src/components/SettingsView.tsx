@@ -38,6 +38,7 @@ import {
 import { SegmentedTabs, Select, SwitchRow } from './ui';
 import { ConfirmModal, LegalModal } from './Modals';
 import { api, setToken } from '../lib/api';
+import { subscribeWebPush, unsubscribeWebPush } from '../lib/push';
 import {
   playSpeakerTest,
   previewNotifTone,
@@ -676,6 +677,7 @@ export const SettingsView: React.FC<Props> = ({
   const toggleWebNotifications = async () => {
     if (prefs.webNotifications) {
       onUpdatePrefs({ webNotifications: false });
+      unsubscribeWebPush().catch(() => {});
       return;
     }
     if (typeof Notification === 'undefined') {
@@ -684,6 +686,7 @@ export const SettingsView: React.FC<Props> = ({
     const perm = await Notification.requestPermission();
     if (perm === 'granted') {
       onUpdatePrefs({ webNotifications: true });
+      subscribeWebPush().catch(() => {});
       onToast('Системные уведомления включены');
     } else {
       onToast('Разрешение на уведомления не выдано');
