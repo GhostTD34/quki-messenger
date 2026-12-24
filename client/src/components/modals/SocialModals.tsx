@@ -769,7 +769,7 @@ export const CommentsModal: React.FC<{
     );
   }
 
-  // Feed / Profile / Explore mode: side-by-side post media + comments on desktop, preview strip + comments on mobile
+  // Feed / Profile / Explore mode: side-by-side on desktop, full post + comments stacked cleanly on mobile
   return (
     <div
       role="dialog"
@@ -778,7 +778,7 @@ export const CommentsModal: React.FC<{
       className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4"
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
-      <div className="w-full max-w-[920px] h-[90dvh] sm:h-[min(86dvh,700px)] rounded-t-3xl sm:rounded-3xl glass-modal overflow-hidden flex flex-col md:grid md:grid-cols-[minmax(0,1.08fr)_minmax(340px,1fr)] pb-[env(safe-area-inset-bottom)] sm:pb-0">
+      <div className="w-full max-w-[920px] h-[94dvh] sm:h-[min(86dvh,700px)] rounded-t-3xl sm:rounded-3xl glass-modal overflow-hidden flex flex-col md:grid md:grid-cols-[minmax(0,1.08fr)_minmax(340px,1fr)] pb-[env(safe-area-inset-bottom)] sm:pb-0">
         {/* Desktop left panel: Full Post Media */}
         <div className="hidden md:flex relative bg-black items-center justify-center overflow-hidden">
           {activeMedia.type === 'video' ? (
@@ -862,39 +862,58 @@ export const CommentsModal: React.FC<{
             </button>
           </div>
 
-          {/* Mobile compact content preview so user sees what they are commenting on */}
-          <div className="md:hidden px-4 py-2.5 border-b border-tg-border/60 flex items-center gap-3 shrink-0 bg-tg-surface/50">
-            <div className="w-14 h-14 rounded-xl overflow-hidden bg-black shrink-0">
+          {/* Scrollable full post media (mobile) + caption + comments */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4">
+            {/* Mobile full post media so the entire post is visible */}
+            <div className="md:hidden relative -mx-4 -mt-3 bg-black flex items-center justify-center overflow-hidden">
               {activeMedia.type === 'video' ? (
                 <video
                   src={activeMedia.url}
-                  muted
+                  controls
                   playsInline
-                  preload="metadata"
-                  className="w-full h-full object-cover"
+                  className="w-full max-h-[52dvh] object-contain bg-black"
                 />
               ) : (
                 <img
                   src={activeMedia.url}
-                  alt=""
-                  className="w-full h-full object-cover"
+                  alt={post.caption || 'Публикация'}
+                  className="w-full max-h-[52dvh] object-contain bg-black"
                 />
               )}
+              {mediaList.length > 1 && (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Предыдущий слайд"
+                    onClick={() => setSlideIdx((i) => (i > 0 ? i - 1 : mediaList.length - 1))}
+                    className="absolute left-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center"
+                  >
+                    <ChevronLeft className="w-5 h-5" />
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Следующий слайд"
+                    onClick={() => setSlideIdx((i) => (i < mediaList.length - 1 ? i + 1 : 0))}
+                    className="absolute right-2.5 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center"
+                  >
+                    <ChevronRight className="w-5 h-5" />
+                  </button>
+                  <div className="absolute bottom-2.5 left-1/2 -translate-x-1/2 flex gap-1.5 px-2 py-1 rounded-full bg-black/45">
+                    {mediaList.map((_, i) => (
+                      <span
+                        key={i}
+                        className={`w-1.5 h-1.5 rounded-full ${
+                          i === slideIdx ? 'bg-white' : 'bg-white/40'
+                        }`}
+                      />
+                    ))}
+                  </div>
+                </>
+              )}
             </div>
-            <div className="min-w-0 flex-1">
-              <div className="text-[12.5px] font-semibold text-tg-text truncate">
-                {post.author.display_name}
-              </div>
-              <div className="text-[12px] text-tg-muted line-clamp-2 leading-snug">
-                {post.caption || 'Публикация'}
-              </div>
-            </div>
-          </div>
 
-          {/* Scrollable caption + comments */}
-          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4">
             {post.caption && (
-              <div className="hidden md:flex items-start gap-2.5 pb-3 border-b border-tg-border/60">
+              <div className="flex items-start gap-2.5 pb-3 border-b border-tg-border/60">
                 <img
                   src={post.author.avatar_url}
                   alt=""
