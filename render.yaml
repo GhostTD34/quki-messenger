@@ -9,6 +9,16 @@ services:
         generateValue: true
       - key: QUKI_DEV_OTP
         value: "0"
+      # Set to "0" before public launch to disable dev/test accounts (qukidev, me)
+      - key: QUKI_DEV_ACCOUNTS
+        value: "1"
+      # Set to "0" for a clean production database without demo users/posts
+      - key: QUKI_SEED_DEMO
+        value: "1"
+      - key: QUKI_RESEND_API_KEY
+        sync: false
+      - key: QUKI_EMAIL_FROM
+        sync: false
       - key: QUKI_SMTP_HOST
         sync: false
       - key: QUKI_SMTP_PORT

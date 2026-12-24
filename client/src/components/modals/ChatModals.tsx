@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { BadgeCheck, Check, Megaphone, Trash2, Users } from 'lucide-react';
+import { BadgeCheck, Bookmark, Check, Megaphone, Trash2, Users } from 'lucide-react';
 import { SearchInput, SegmentedTabs, Switch } from '../ui';
 import { api } from '../../lib/api';
 import type { Chat, Message, User } from '../../types';
@@ -193,9 +193,10 @@ export const NewChatModal: React.FC<{
   me: User;
   users: User[];
   onClose: () => void;
+  onOpenSaved?: () => void;
   onOpenChat: (chatId: number) => void;
   onToast: (m: string) => void;
-}> = ({ me, users, onClose, onOpenChat, onToast }) => {
+}> = ({ me, users, onClose, onOpenSaved, onOpenChat, onToast }) => {
   const [mode, setMode] = useState<'dm' | 'group' | 'channel'>('dm');
   const [query, setQuery] = useState('');
   const [title, setTitle] = useState('');
@@ -303,6 +304,25 @@ export const NewChatModal: React.FC<{
       )}
 
       <div className="space-y-1 max-h-[240px] overflow-y-auto">
+        {mode === 'dm' && !query.trim() && onOpenSaved && (
+          <button
+            type="button"
+            disabled={busy}
+            onClick={() => {
+              onClose();
+              onOpenSaved();
+            }}
+            className="w-full flex items-center gap-2.5 p-2 rounded-xl hover:bg-tg-hover transition-colors text-left"
+          >
+            <div className="w-9 h-9 rounded-full bg-gradient-to-br from-sky-500 to-blue-600 text-white flex items-center justify-center shrink-0">
+              <Bookmark className="w-4 h-4 fill-white" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-[13.5px] font-medium text-tg-text">Избранное</div>
+              <div className="text-[12px] text-tg-muted">Сохранённые сообщения и заметки</div>
+            </div>
+          </button>
+        )}
         {filteredOthers.length === 0 ? (
           <div className="py-6 text-center text-[13px] text-tg-muted">Никого не найдено</div>
         ) : (

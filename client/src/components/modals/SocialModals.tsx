@@ -22,7 +22,7 @@ import {
   X,
 } from 'lucide-react';
 import { SearchInput, Select, Switch } from '../ui';
-import { api } from '../../lib/api';
+import { api, setToken } from '../../lib/api';
 import { formatRelative } from '../../lib/format';
 import type { Chat, Note, NotificationItem, Post, PostComment, User } from '../../types';
 import { ModalShell } from './ModalShell';
@@ -1195,7 +1195,8 @@ export const EditProfileModal: React.FC<{
     fd.append('bio', bio.trim());
     if (avFile) fd.append('avatar', avFile);
     try {
-      const res = await api<{ user: User }>('/api/users/me', { method: 'PATCH', body: fd });
+      const res = await api<{ user: User; token?: string }>('/api/users/me', { method: 'PATCH', body: fd });
+      if (res.token) setToken(res.token);
       onToast('Профиль обновлён');
       onClose();
       onSaved(res.user);

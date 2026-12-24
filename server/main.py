@@ -103,9 +103,31 @@ def _cleanup_expired_data():
         conn.execute("DELETE FROM notes WHERE expires_at <= ?", (now,))
         conn.execute("DELETE FROM verification_codes WHERE expires_at <= ? OR used = 1", (now - 3600,))
         conn.execute("DELETE FROM used_action_tokens WHERE expires_at <= ?", (now,))
+        conn.execute("DELETE FROM user_sessions WHERE revoked = 1 AND last_active_at <= ?", (now - 7 * 86400,))
         conn.commit()
     for u in set(expired_story_urls):
         _remove_local_upload(u)
+
+
+async def _periodic_cleanup_loop():
+    while True:
+        try:
+            await asyncio.sleep(900)
+            await asyncio.to_thread(_cleanup_expired_data)
+            now_ts = time.time()
+            stale_calls = [
+                k for k, info in list(hub.active_calls.items())
+                if info.get("status") == "ringing" and now_ts - float(info.get("updated_at") or 0) > 120
+            ]
+            for k in stale_calls:
+                hub.active_calls.pop(k, None)
+        except asyncio.CancelledError:
+            raise
+        except Exception:
+            pass
+
+
+_IS_PROD = bool(os.environ.get("RENDER") or os.environ.get("QUKI_ENV") == "prod")
 
 
 @asynccontextmanager
@@ -121,10 +143,25 @@ async def lifespan(_app: FastAPI):
     ensure_seed_media(UPLOADS_DIR, ASSETS_DIR)
     init_db()
     _cleanup_expired_data()
-    yield
+    cleanup_task = asyncio.create_task(_periodic_cleanup_loop())
+    try:
+        yield
+    finally:
+        cleanup_task.cancel()
+        try:
+            await cleanup_task
+        except asyncio.CancelledError:
+            pass
 
 
-app = FastAPI(title="Quki Messenger API", version="3.1.0", lifespan=lifespan)
+app = FastAPI(
+    title="Quki Messenger API",
+    version="3.1.0",
+    lifespan=lifespan,
+    docs_url=None if _IS_PROD else "/docs",
+    redoc_url=None if _IS_PROD else "/redoc",
+    openapi_url=None if _IS_PROD else "/openapi.json",
+)
 app.add_middleware(
     CORSMiddleware,
     allow_origins=_cors_origins,
@@ -140,12 +177,46 @@ async def _security_headers_middleware(request: Request, call_next):
     resp.headers["X-Content-Type-Options"] = "nosniff"
     resp.headers["X-Frame-Options"] = "DENY"
     resp.headers["Referrer-Policy"] = "no-referrer"
+    if request.url.scheme == "https" or request.headers.get("x-forwarded-proto") == "https":
+        resp.headers["Strict-Transport-Security"] = "max-age=31536000; includeSubDomains"
+    if request.url.path.startswith("/api/"):
+        resp.headers["Cache-Control"] = "no-store"
     if request.url.path.startswith("/uploads/"):
         resp.headers["Content-Security-Policy"] = "default-src 'none'; sandbox"
     return resp
 
 
 _AUTH_RATE_BUCKETS: Dict[str, List[float]] = defaultdict(list)
+_USER_RATE_BUCKETS: Dict[str, List[float]] = defaultdict(list)
+
+_PRIVATE_USER_KEYS = {
+    "email", "phone", "first_name", "last_name", "is_dev",
+    "privacy_last_seen", "privacy_read_receipts", "privacy_messages",
+    "privacy_calls", "privacy_groups", "privacy_stories", "privacy_typing",
+}
+
+
+def _sanitize_broadcast(obj):
+    if isinstance(obj, dict):
+        return {k: _sanitize_broadcast(v) for k, v in obj.items() if k not in _PRIVATE_USER_KEYS}
+    if isinstance(obj, list):
+        return [_sanitize_broadcast(x) for x in obj]
+    return obj
+
+
+def _check_user_rate(user_id: int, action: str, limit: int, window_sec: float = 60.0):
+    key = f"{user_id}:{action}"
+    now = time.monotonic()
+    if len(_USER_RATE_BUCKETS) > 2000:
+        stale_keys = [k for k, vals in _USER_RATE_BUCKETS.items() if not vals or now - vals[-1] >= window_sec]
+        for k in stale_keys:
+            _USER_RATE_BUCKETS.pop(k, None)
+    bucket = [t for t in _USER_RATE_BUCKETS[key] if now - t < window_sec]
+    if len(bucket) >= limit:
+        _USER_RATE_BUCKETS[key] = bucket
+        raise HTTPException(status_code=429, detail="Слишком много действий — подождите немного")
+    bucket.append(now)
+    _USER_RATE_BUCKETS[key] = bucket
 
 
 def _check_auth_rate(request: Request, limit: int = 20, window_sec: float = 60.0):
@@ -196,6 +267,7 @@ def _consume_action_jti(conn: sqlite3.Connection, payload: dict) -> None:
 class ConnectionHub:
     def __init__(self):
         self.user_sockets: Dict[int, Set[WebSocket]] = {}
+        self.ws_sessions: Dict[WebSocket, str] = {}
         self.active_calls: Dict[frozenset, dict] = {}
 
     def _can_see_presence(self, conn: sqlite3.Connection, owner_id: int, viewer_id: int) -> bool:
@@ -230,10 +302,12 @@ class ConnectionHub:
         online_ids = self._online_ids()
         return [u for u in online_ids if self._can_see_presence(conn, u, viewer_id)]
 
-    async def connect(self, user_id: int, ws: WebSocket):
+    async def connect(self, user_id: int, ws: WebSocket, session_id: Optional[str] = None):
         await ws.accept()
         was_online = bool(self.user_sockets.get(user_id))
         self.user_sockets.setdefault(user_id, set()).add(ws)
+        if session_id:
+            self.ws_sessions[ws] = session_id
         def _prep():
             with db_conn() as conn:
                 vis = self._visible_online_for(conn, user_id)
@@ -249,6 +323,7 @@ class ConnectionHub:
             await self.send_to_users(recipients, {"type": "presence:update", "user_id": user_id, "online": True})
 
     async def disconnect(self, user_id: int, ws: WebSocket):
+        self.ws_sessions.pop(ws, None)
         sockets = self.user_sockets.get(user_id)
         if sockets and ws in sockets:
             sockets.remove(ws)
@@ -270,6 +345,18 @@ class ConnectionHub:
                     recipients,
                     {"type": "presence:update", "user_id": user_id, "online": False, "last_seen": now},
                 )
+
+    async def disconnect_session(self, user_id: int, session_id: str):
+        socks = [ws for ws in list(self.user_sockets.get(user_id, set())) if self.ws_sessions.get(ws) == session_id]
+        for ws in socks:
+            try:
+                await ws.close(code=4001)
+            except Exception:
+                pass
+            await self.disconnect(user_id, ws)
+
+    def end_calls_for_pair(self, uid1: int, uid2: int):
+        self.active_calls.pop(frozenset((uid1, uid2)), None)
 
     async def disconnect_user(self, user_id: int):
         socks = list(self.user_sockets.get(user_id, set()))
@@ -593,7 +680,7 @@ def _remove_local_upload(url: str, conn: Optional[sqlite3.Connection] = None) ->
             if c.execute("SELECT 1 FROM messages WHERE is_deleted=0 AND media_url=? LIMIT 1", (url,)).fetchone():
                 return True
             if c.execute(
-                "SELECT 1 FROM posts WHERE media_url=? OR media_items LIKE ? LIMIT 1",
+                "SELECT 1 FROM posts WHERE media_url=? OR media_items LIKE ? ESCAPE '\\' LIMIT 1",
                 (url, f"%{_escape_like(url)}%"),
             ).fetchone():
                 return True
@@ -1498,7 +1585,7 @@ def list_sessions(request: Request, user=Depends(get_current_user)):
 
 
 @app.delete("/api/auth/sessions/{session_id}")
-def revoke_session(session_id: str, user=Depends(get_current_user)):
+async def revoke_session(session_id: str, user=Depends(get_current_user)):
     if session_id == "current":
         raise HTTPException(status_code=400, detail="Используйте кнопку выхода для текущего сеанса")
     with db_conn() as conn:
@@ -1510,7 +1597,34 @@ def revoke_session(session_id: str, user=Depends(get_current_user)):
             raise HTTPException(status_code=404, detail="Сеанс не найден")
         conn.execute("UPDATE user_sessions SET revoked=1 WHERE id=?", (session_id,))
         conn.commit()
+    await hub.disconnect_session(user["id"], session_id)
     return {"ok": True, "is_current": bool(user.get("_sid") == session_id)}
+
+
+@app.post("/api/auth/logout")
+async def logout_current(user=Depends(get_current_user)):
+    sid = user.get("_sid")
+    if sid:
+        with db_conn() as conn:
+            conn.execute("UPDATE user_sessions SET revoked=1 WHERE id=? AND user_id=?", (sid, user["id"]))
+            conn.commit()
+        await hub.disconnect_session(user["id"], sid)
+    return {"ok": True}
+
+
+@app.post("/api/auth/ws-ticket")
+def issue_ws_ticket(user=Depends(get_current_user)):
+    ticket = create_action_token(
+        "ws_ticket",
+        {
+            "uid": user["id"],
+            "u": user["username"],
+            "tv": int(_row_get(user, "token_version", 0) or 0),
+            "sid": user.get("_sid"),
+        },
+        45,
+    )
+    return {"ticket": ticket}
 
 
 @app.post("/api/auth/forgot/send-code")
@@ -1543,14 +1657,18 @@ def forgot_send_code(req: ForgotSendReq, request: Request):
             raise HTTPException(status_code=400, detail="У этого аккаунта не привязана почта для восстановления")
 
         res = _issue_otp(conn, user_email, "email", "reset")
-        res["target"] = user_email
+        res["target"] = create_action_token("pwd_reset_target", {"email": user_email}, 900)
         return res
 
 
 @app.post("/api/auth/forgot/verify-code")
 def forgot_verify_code(req: ForgotVerifyReq, request: Request):
     _check_auth_rate(request, limit=25)
-    target = normalize_email(req.target)
+    tok_target = verify_action_token(req.target, "pwd_reset_target")
+    if tok_target and tok_target.get("email"):
+        target = normalize_email(tok_target["email"])
+    else:
+        target = normalize_email(req.target)
     if not is_valid_email(target):
         raise HTTPException(status_code=400, detail="Некорректная почта")
     with db_conn() as conn:
@@ -1583,9 +1701,11 @@ async def forgot_reset_password(req: ForgotResetReq, request: Request):
             "UPDATE users SET password_hash=?, token_version=? WHERE id=?",
             (pw_hash, new_tv, user["id"]),
         )
+        conn.execute("UPDATE user_sessions SET revoked=1 WHERE user_id=?", (user["id"],))
+        new_sid = _create_session(conn, user["id"], request)
         conn.commit()
         updated = conn.execute("SELECT * FROM users WHERE id=?", (user["id"],)).fetchone()
-        token = create_token(updated["id"], updated["username"], new_tv)
+        token = create_token(updated["id"], updated["username"], new_tv, session_id=new_sid)
         user_data = _user_brief(updated, updated["id"], conn)
     await hub.disconnect_user(user["id"])
     return {"token": token, "user": user_data}
@@ -1777,6 +1897,7 @@ async def update_profile(
     privacy_groups: Optional[str] = Form(default=None),
     privacy_stories: Optional[str] = Form(default=None),
     privacy_typing: Optional[str] = Form(default=None),
+    current_password: Optional[str] = Form(default=None),
     avatar: Optional[UploadFile] = File(default=None),
     user=Depends(get_current_user),
 ):
@@ -1842,6 +1963,15 @@ async def update_profile(
     p_typ = int(_row_get(user, "privacy_typing", 1))
     if privacy_typing is not None:
         p_typ = 1 if privacy_typing.lower() in {"1", "true", "yes"} else 0
+
+    email_changed = new_email.lower() != (_row_get(user, "email", "") or "").lower()
+    phone_changed = new_phone != (_row_get(user, "phone", "") or "")
+    if email_changed or phone_changed:
+        if not current_password:
+            raise HTTPException(status_code=400, detail="Для смены email или телефона введите текущий пароль")
+        pw_ok = await asyncio.to_thread(verify_password, current_password, user["password_hash"])
+        if not pw_ok:
+            raise HTTPException(status_code=400, detail="Неверный текущий пароль")
 
     with db_conn() as conn:
         if new_username.lower() != user["username"].lower():
@@ -1949,14 +2079,90 @@ async def delete_my_account(req: DeleteAccountReq, request: Request, user=Depend
     _check_auth_rate(request, limit=10)
     if bool(_row_get(user, "is_dev", 0)):
         raise HTTPException(status_code=400, detail="Тестовый аккаунт разработчика нельзя удалить")
+    uid = user["id"]
     with db_conn() as conn:
-        row = conn.execute("SELECT password_hash FROM users WHERE id=?", (user["id"],)).fetchone()
+        row = conn.execute("SELECT password_hash FROM users WHERE id=?", (uid,)).fetchone()
     if not row or not await asyncio.to_thread(verify_password, req.password, row["password_hash"]):
         raise HTTPException(status_code=400, detail="Неверный пароль")
+
+    media_to_remove: List[str] = []
     with db_conn() as conn:
-        conn.execute("DELETE FROM users WHERE id=?", (user["id"],))
+        conn.execute("BEGIN IMMEDIATE")
+        urow = conn.execute("SELECT avatar_url FROM users WHERE id=?", (uid,)).fetchone()
+        if urow and urow["avatar_url"]:
+            media_to_remove.append(urow["avatar_url"])
+        for prow in conn.execute("SELECT media_url, media_items FROM posts WHERE user_id=?", (uid,)).fetchall():
+            if prow["media_url"]:
+                media_to_remove.append(prow["media_url"])
+            try:
+                for item in json.loads(prow["media_items"] or "[]"):
+                    if isinstance(item, dict) and item.get("url"):
+                        media_to_remove.append(item["url"])
+            except Exception:
+                pass
+        for srow in conn.execute("SELECT media_url FROM stories WHERE user_id=?", (uid,)).fetchall():
+            if srow["media_url"]:
+                media_to_remove.append(srow["media_url"])
+        for mrow in conn.execute("SELECT media_url FROM messages WHERE sender_id=? AND media_url!=''", (uid,)).fetchall():
+            if mrow["media_url"]:
+                media_to_remove.append(mrow["media_url"])
+
+        # Remove 1:1 DM chats cleanly so surviving peer does NOT get a fake Saved Messages chat
+        dm_rows = conn.execute(
+            """
+            SELECT c.id FROM chats c
+            JOIN chat_members cm ON cm.chat_id=c.id
+            WHERE c.type='dm' AND cm.user_id=?
+            """,
+            (uid,),
+        ).fetchall()
+        for dr in dm_rows:
+            cid = dr["id"]
+            cnt = conn.execute("SELECT COUNT(*) FROM chat_members WHERE chat_id=?", (cid,)).fetchone()[0]
+            if cnt <= 2:
+                for mrow in conn.execute("SELECT media_url FROM messages WHERE chat_id=? AND media_url!=''", (cid,)).fetchall():
+                    if mrow["media_url"]:
+                        media_to_remove.append(mrow["media_url"])
+                conn.execute("DELETE FROM chats WHERE id=?", (cid,))
+
+        # Transfer group/channel ownership or delete empty owned chats
+        owned_rows = conn.execute(
+            """
+            SELECT c.id FROM chats c
+            JOIN chat_members cm ON cm.chat_id=c.id
+            WHERE c.type IN ('group', 'channel') AND cm.user_id=? AND cm.role='owner'
+            """,
+            (uid,),
+        ).fetchall()
+        for crow in owned_rows:
+            cid = crow["id"]
+            successor = conn.execute(
+                """
+                SELECT user_id FROM chat_members
+                WHERE chat_id=? AND user_id!=?
+                ORDER BY CASE role WHEN 'admin' THEN 0 ELSE 1 END, joined_at ASC
+                LIMIT 1
+                """,
+                (cid, uid),
+            ).fetchone()
+            if successor:
+                conn.execute(
+                    "UPDATE chat_members SET role='owner' WHERE chat_id=? AND user_id=?",
+                    (cid, successor["user_id"]),
+                )
+            else:
+                for mrow in conn.execute("SELECT media_url FROM messages WHERE chat_id=? AND media_url!=''", (cid,)).fetchall():
+                    if mrow["media_url"]:
+                        media_to_remove.append(mrow["media_url"])
+                conn.execute("DELETE FROM chats WHERE id=?", (cid,))
+
+        conn.execute("UPDATE chats SET linked_user_id=NULL WHERE linked_user_id=?", (uid,))
+        conn.execute("DELETE FROM users WHERE id=?", (uid,))
         conn.commit()
-    await hub.disconnect_user(user["id"])
+
+    await hub.disconnect_user(uid)
+    for url in set(media_to_remove):
+        _remove_local_upload(url)
     return {"ok": True}
 
 
@@ -1978,9 +2184,11 @@ async def change_password(req: ChangePasswordReq, request: Request, user=Depends
     with db_conn() as conn:
         new_tv = int(_row_get(row, "token_version", 0) or 0) + 1
         conn.execute("UPDATE users SET password_hash=?, token_version=? WHERE id=?", (new_hash, new_tv, user["id"]))
+        conn.execute("UPDATE user_sessions SET revoked=1 WHERE user_id=?", (user["id"],))
+        new_sid = _create_session(conn, user["id"], request)
         conn.commit()
     await hub.disconnect_user(user["id"])
-    new_token = create_token(user["id"], row["username"], new_tv)
+    new_token = create_token(user["id"], row["username"], new_tv, session_id=new_sid)
     return {"ok": True, "token": new_token}
 
 
@@ -2007,6 +2215,7 @@ def block_user(target_id: int, user=Depends(get_current_user)):
             (user["id"], target_id, int(time.time())),
         )
         conn.commit()
+        hub.end_calls_for_pair(user["id"], target_id)
         return {"blocked": True}
 
 
@@ -2229,6 +2438,7 @@ async def create_story(
     file: UploadFile = File(...),
     user=Depends(get_current_user),
 ):
+    _check_user_rate(user["id"], "story", limit=15)
     url, mtype = await _save_upload(file, "stories", allowed_types={"image", "video"})
     now = int(time.time())
     cf_only = 1 if close_friends_only else 0
@@ -2281,6 +2491,11 @@ def mark_story_viewed(story_id: int, user=Depends(get_current_user)):
         s = conn.execute("SELECT user_id, close_friends_only, expires_at FROM stories WHERE id=?", (story_id,)).fetchone()
         if not s or s["expires_at"] <= now:
             raise HTTPException(status_code=404, detail="Сторис не найдена")
+        owner_row = conn.execute("SELECT * FROM users WHERE id=?", (s["user_id"],)).fetchone()
+        if _is_blocked(conn, user["id"], s["user_id"]):
+            raise HTTPException(status_code=403, detail="Нет доступа к сторис")
+        if not _check_privacy_rule(conn, owner_row, user["id"], "privacy_stories"):
+            raise HTTPException(status_code=403, detail="Нет доступа к сторис")
         if s["close_friends_only"] and not _is_close_friend(conn, s["user_id"], user["id"]):
             raise HTTPException(status_code=403, detail="Нет доступа к сторис")
         conn.execute(
@@ -2337,6 +2552,11 @@ async def reply_to_story(story_id: int, req: StoryReplyReq, user=Depends(get_cur
         target_uid = story["user_id"]
         if _is_blocked(conn, user["id"], target_uid):
             raise HTTPException(status_code=403, detail="Собеседник заблокирован")
+        owner_row = conn.execute("SELECT * FROM users WHERE id=?", (target_uid,)).fetchone()
+        if not _check_privacy_rule(conn, owner_row, user["id"], "privacy_stories"):
+            raise HTTPException(status_code=403, detail="Нет доступа к сторис")
+        if not _check_privacy_rule(conn, owner_row, user["id"], "privacy_messages"):
+            raise HTTPException(status_code=403, detail="Пользователь ограничил входящие сообщения")
         chat_id = _get_or_create_dm(conn, user["id"], target_uid)
         cur = conn.cursor()
         cur.execute(
@@ -2353,7 +2573,7 @@ async def reply_to_story(story_id: int, req: StoryReplyReq, user=Depends(get_cur
         msg_data = _enrich_message(conn, msg_row, user["id"])
     finally:
         conn.close()
-    await hub.send_to_users(member_ids, {"type": "message:new", "chat_id": chat_id, "message": msg_data})
+    await hub.send_to_users(member_ids, {"type": "message:new", "chat_id": chat_id, "message": _sanitize_broadcast(msg_data)})
     if notif:
         await hub.send_to_users([target_uid], {"type": "notification:new", "notification": notif})
     return {"chat_id": chat_id, "message": msg_data}
@@ -2424,6 +2644,7 @@ async def create_post(
     files: Optional[List[UploadFile]] = File(default=None),
     user=Depends(get_current_user),
 ):
+    _check_user_rate(user["id"], "post", limit=15)
     uploads: List[UploadFile] = []
     if files:
         uploads.extend([f for f in files if f and f.filename])
@@ -2491,14 +2712,15 @@ async def create_post(
     follower_set = set(follower_ids)
     followers_online = [u for u in online_all if u in follower_set]
     others_online = [u for u in online_all if u not in follower_set]
+    safe_post = _sanitize_broadcast(post)
     if followers_online:
-        await hub.send_to_users(followers_online, {"type": "post:new", "post": {**post, "author_following": True}})
+        await hub.send_to_users(followers_online, {"type": "post:new", "post": {**safe_post, "author_following": True}})
     if others_online:
-        await hub.send_to_users(others_online, {"type": "post:new", "post": {**post, "author_following": False}})
+        await hub.send_to_users(others_online, {"type": "post:new", "post": {**safe_post, "author_following": False}})
     if crossposted_msg and valid_channel_id:
         await hub.send_to_users(
             crossposted_members,
-            {"type": "message:new", "chat_id": valid_channel_id, "message": crossposted_msg},
+            {"type": "message:new", "chat_id": valid_channel_id, "message": _sanitize_broadcast(crossposted_msg)},
         )
     return {"post": post}
 
@@ -2514,6 +2736,8 @@ async def toggle_like(post_id: int, user=Depends(get_current_user)):
         if not post:
             raise HTTPException(status_code=404, detail="Публикация не найдена")
         owner_id = post["user_id"]
+        if _is_blocked(conn, user["id"], owner_id):
+            raise HTTPException(status_code=403, detail="Действие недоступно")
         cur = conn.execute("DELETE FROM post_likes WHERE post_id=? AND user_id=?", (post_id, user["id"]))
         if cur.rowcount > 0:
             liked = False
@@ -2601,6 +2825,7 @@ class CommentReq(BaseModel):
 
 @app.post("/api/posts/{post_id}/comments")
 async def add_comment(post_id: int, req: CommentReq, user=Depends(get_current_user)):
+    _check_user_rate(user["id"], "comment", limit=30)
     txt = req.text.strip()[:1000]
     if not txt:
         raise HTTPException(status_code=400, detail="Пустой комментарий")
@@ -2782,6 +3007,7 @@ class CreateGroupReq(BaseModel):
 
 @app.post("/api/chats/group")
 async def create_group(req: CreateGroupReq, user=Depends(get_current_user)):
+    _check_user_rate(user["id"], "group", limit=10)
     ctype = "channel" if req.type == "channel" else "group"
     title = req.title.strip()
     if not title:
@@ -2908,6 +3134,10 @@ async def update_chat(chat_id: int, req: ChatUpdateReq, user=Depends(get_current
                 raise HTTPException(status_code=400, detail="Неизвестная тема чата")
             if ch["type"] in {"channel", "group"} and mem["role"] not in {"owner", "admin"}:
                 raise HTTPException(status_code=403, detail="Тему группы или канала могут менять только админы")
+            if ch["type"] == "dm":
+                for pid in _chat_member_ids(conn, chat_id):
+                    if pid != user["id"] and _is_blocked(conn, user["id"], pid):
+                        raise HTTPException(status_code=403, detail="Собеседник заблокирован")
             conn.execute("UPDATE chats SET theme=? WHERE id=?", (req.theme, chat_id))
             member_ids = _chat_member_ids(conn, chat_id)
             theme_event = (member_ids, {"type": "chat:theme", "chat_id": chat_id, "theme": req.theme})
@@ -2941,6 +3171,10 @@ async def pin_chat_message(chat_id: int, req: PinMsgReq, user=Depends(get_curren
         mem = _require_chat_member(conn, chat_id, user["id"])
         if ch["type"] in {"channel", "group"} and mem["role"] not in {"owner", "admin"}:
             raise HTTPException(status_code=403, detail="Закреплять сообщения в группе или канале могут только админы")
+        if ch["type"] == "dm":
+            for pid in _chat_member_ids(conn, chat_id):
+                if pid != user["id"] and _is_blocked(conn, user["id"], pid):
+                    raise HTTPException(status_code=403, detail="Собеседник заблокирован")
         pinned_msg = None
         if req.message_id is not None:
             _assert_db_id(req.message_id, detail="Сообщение не найдено")
@@ -2956,7 +3190,7 @@ async def pin_chat_message(chat_id: int, req: PinMsgReq, user=Depends(get_curren
             conn.execute("UPDATE chats SET pinned_msg_id=NULL WHERE id=?", (chat_id,))
         member_ids = _chat_member_ids(conn, chat_id)
         conn.commit()
-    await hub.send_to_users(member_ids, {"type": "chat:pinned_msg", "chat_id": chat_id, "pinned_message": pinned_msg})
+    await hub.send_to_users(member_ids, {"type": "chat:pinned_msg", "chat_id": chat_id, "pinned_message": _sanitize_broadcast(pinned_msg)})
     return {"pinned_message": pinned_msg}
 
 
@@ -3011,6 +3245,10 @@ async def clear_chat_messages(chat_id: int, user=Depends(get_current_user)):
         mem = _require_chat_member(conn, chat_id, user["id"])
         if ch["type"] != "dm" and mem["role"] not in {"owner", "admin"}:
             raise HTTPException(status_code=403, detail="Очистить историю группы или канала могут только админы")
+        if ch["type"] == "dm":
+            for pid in _chat_member_ids(conn, chat_id):
+                if pid != user["id"] and _is_blocked(conn, user["id"], pid):
+                    raise HTTPException(status_code=403, detail="Собеседник заблокирован")
         rows = conn.execute("SELECT media_url FROM messages WHERE chat_id=? AND is_deleted=0", (chat_id,)).fetchall()
         media_urls = [r["media_url"] for r in rows if r["media_url"]]
         conn.execute("UPDATE messages SET is_deleted=1, text='', media_url='' WHERE chat_id=?", (chat_id,))
@@ -3038,6 +3276,7 @@ async def send_message(
 ):
     if kind not in {"text", "image", "video", "voice", "video_note", "secret_image", "shared_post", "call"}:
         raise HTTPException(status_code=400, detail="Недопустимый тип сообщения")
+    _check_user_rate(user["id"], "message", limit=60)
     clean_text = text.strip()[:4000]
     safe_duration = max(0, min(36000, int(duration_sec or 0)))
 
@@ -3124,7 +3363,7 @@ async def send_message(
     finally:
         conn.close()
 
-    await hub.send_to_users(member_ids, {"type": "message:new", "chat_id": chat_id, "message": msg_data})
+    await hub.send_to_users(member_ids, {"type": "message:new", "chat_id": chat_id, "message": _sanitize_broadcast(msg_data)})
     return {"message": msg_data}
 
 
@@ -3287,6 +3526,11 @@ async def toggle_reaction(message_id: int, req: ReactReq, user=Depends(get_curre
         if not msg:
             raise HTTPException(status_code=404, detail="Сообщение не найдено")
         _require_chat_member(conn, msg["chat_id"], user["id"])
+        ch_type_row = conn.execute("SELECT type FROM chats WHERE id=?", (msg["chat_id"],)).fetchone()
+        if ch_type_row and ch_type_row["type"] == "dm":
+            for pid in _chat_member_ids(conn, msg["chat_id"]):
+                if pid != user["id"] and _is_blocked(conn, user["id"], pid):
+                    raise HTTPException(status_code=403, detail="Собеседник заблокирован")
         exists = conn.execute(
             "SELECT 1 FROM message_reactions WHERE message_id=? AND user_id=? AND emoji=?",
             (message_id, user["id"], emoji),
@@ -3387,22 +3631,43 @@ def _is_ws_origin_allowed(ws: WebSocket) -> bool:
 
 
 @app.websocket("/ws")
-async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
+async def websocket_endpoint(
+    ws: WebSocket,
+    ticket: str = Query(default=""),
+    token: str = Query(default=""),
+):
     if not _is_ws_origin_allowed(ws):
         await ws.accept()
         await ws.close(code=4003)
         return
 
-    payload = verify_token(token)
+    is_ticket = bool(ticket)
+    payload = verify_action_token(ticket, "ws_ticket") if is_ticket else verify_token(token)
     if not payload:
         await ws.accept()
         await ws.close(code=4001)
         return
     uid = payload["uid"]
+    sid = payload.get("sid")
     with db_conn() as conn_check:
+        if is_ticket:
+            try:
+                _consume_action_jti(conn_check, payload)
+            except HTTPException:
+                await ws.accept()
+                await ws.close(code=4001)
+                return
         urow = conn_check.execute("SELECT username, token_version, created_at FROM users WHERE id=?", (uid,)).fetchone()
+        session_ok = True
+        if sid:
+            srow = conn_check.execute(
+                "SELECT revoked FROM user_sessions WHERE id=? AND user_id=?",
+                (sid, uid),
+            ).fetchone()
+            session_ok = bool(srow and int(srow["revoked"] or 0) == 0)
     if (
         not urow
+        or not session_ok
         or (payload.get("u") is not None and payload.get("u") != urow["username"])
         or int(payload.get("tv", 0)) != int(_row_get(urow, "token_version", 0) or 0)
         or ("iat" in payload and int(payload["iat"]) < int(urow["created_at"]))
@@ -3411,7 +3676,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
         await ws.close(code=4001)
         return
 
-    await hub.connect(uid, ws)
+    await hub.connect(uid, ws, session_id=sid)
     try:
         while True:
             raw = await ws.receive_text()
@@ -3435,7 +3700,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                                 u = conn.execute("SELECT display_name, privacy_typing FROM users WHERE id=?", (uid,)).fetchone()
                                 if u and int(_row_get(u, "privacy_typing", 1)) == 0:
                                     return None, ""
-                                mids = [m for m in _chat_member_ids(conn, cid) if m != uid]
+                                mids = [m for m in _chat_member_ids(conn, cid) if m != uid and not _is_blocked(conn, uid, m)]
                                 return mids, (u["display_name"] if u else "")
                             return None, ""
                     mids, dname = await asyncio.to_thread(_typing_lookup)
@@ -3453,13 +3718,10 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                 if not tid_int or tid_int == uid:
                     continue
                 pair_key = frozenset((uid, tid_int))
-                if pair_key not in hub.active_calls:
+                call_info = hub.active_calls.get(pair_key)
+                if not call_info:
                     continue
-                def _is_pair_blocked():
-                    with db_conn() as conn:
-                        return _is_blocked(conn, uid, tid_int)
-                if await asyncio.to_thread(_is_pair_blocked):
-                    hub.active_calls.pop(pair_key, None)
+                if ev_type != "call:ice" and call_info.get("status") != "active":
                     continue
 
                 if ev_type == "call:pcm":
@@ -3529,12 +3791,15 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                 if ev_type == "call:offer":
                     hub.active_calls[pair_key] = {"caller": uid, "callee": tid_int, "status": "ringing", "updated_at": time.time()}
                 elif ev_type == "call:answer":
-                    if pair_key not in hub.active_calls:
+                    call_info = hub.active_calls.get(pair_key)
+                    if not call_info or call_info.get("callee") != uid:
                         continue
-                    hub.active_calls[pair_key]["status"] = "active"
-                    hub.active_calls[pair_key]["updated_at"] = time.time()
+                    call_info["status"] = "active"
+                    call_info["updated_at"] = time.time()
                     await hub.send_to_users([uid], {"type": "call:answered_elsewhere", "from_user_id": tid_int}, exclude_ws=ws)
                 elif ev_type in {"call:reject", "call:end"}:
+                    if pair_key not in hub.active_calls:
+                        continue
                     hub.active_calls.pop(pair_key, None)
                     if ev_type == "call:reject":
                         await hub.send_to_users([uid], {"type": "call:answered_elsewhere", "from_user_id": tid_int}, exclude_ws=ws)
@@ -3562,7 +3827,7 @@ async def websocket_endpoint(ws: WebSocket, token: str = Query(default="")):
                             mem = conn.execute("SELECT role FROM chat_members WHERE chat_id=? AND user_id=?", (cid, uid)).fetchone()
                             ch = conn.execute("SELECT type FROM chats WHERE id=?", (cid,)).fetchone()
                             if mem and ch and not (ch["type"] == "channel" and mem["role"] not in {"owner", "admin"}):
-                                mids = [m for m in _chat_member_ids(conn, cid) if m != uid]
+                                mids = [m for m in _chat_member_ids(conn, cid) if m != uid and not _is_blocked(conn, uid, m)]
                                 u = conn.execute("SELECT display_name FROM users WHERE id=?", (uid,)).fetchone()
                                 return mids, (u["display_name"] if u else "")
                             return None, ""

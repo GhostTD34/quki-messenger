@@ -388,11 +388,16 @@ def _init_db_inner(conn: sqlite3.Connection):
 
     conn.commit()
 
+    is_render = bool(os.environ.get("RENDER") or os.environ.get("QUKI_ENV") == "prod")
+    seed_demo = os.environ.get("QUKI_SEED_DEMO", "0" if is_render else "1") == "1"
+    dev_accounts = os.environ.get("QUKI_DEV_ACCOUNTS", "0" if is_render else "1") == "1"
+
     count = cur.execute("SELECT COUNT(*) FROM users").fetchone()[0]
-    if count == 0:
+    if count == 0 and seed_demo:
         _seed_demo_data(conn)
-    _ensure_dev_account(conn)
-    _ensure_test_account(conn)
+    if dev_accounts:
+        _ensure_dev_account(conn)
+        _ensure_test_account(conn)
 
 
 def _ensure_dev_account(conn: sqlite3.Connection):
@@ -453,11 +458,6 @@ def _ensure_test_account(conn: sqlite3.Connection):
         "SELECT id FROM users WHERE lower(username)='me' LIMIT 1"
     ).fetchone()
     if existing:
-        cur.execute(
-            "UPDATE users SET password_hash=?, email_verified=1, phone_verified=1 WHERE id=?",
-            (hash_password("1"), existing["id"]),
-        )
-        conn.commit()
         return
 
     now = int(time.time())

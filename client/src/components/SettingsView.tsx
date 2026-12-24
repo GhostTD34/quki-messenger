@@ -121,6 +121,7 @@ export const SettingsView: React.FC<Props> = ({
   const [editUsername, setEditUsername] = useState(me.username || '');
   const [editPhone, setEditPhone] = useState(me.phone || '');
   const [editEmail, setEditEmail] = useState(me.email || '');
+  const [contactPassword, setContactPassword] = useState('');
   const [contactBusy, setContactBusy] = useState(false);
 
   // Blocked users + search to block
@@ -336,17 +337,27 @@ export const SettingsView: React.FC<Props> = ({
   const handleSaveContacts = async (e: React.FormEvent) => {
     e.preventDefault();
     if (contactBusy) return;
+    const emailChanged = editEmail.trim().toLowerCase() !== (me.email || '').toLowerCase();
+    const phoneChanged = editPhone.trim() !== (me.phone || '');
+    if ((emailChanged || phoneChanged) && !contactPassword) {
+      onToast('Введите текущий пароль для смены email или телефона');
+      return;
+    }
     setContactBusy(true);
     const fd = new FormData();
     fd.append('username', editUsername.trim().replace(/^@/, ''));
     fd.append('phone', editPhone.trim());
     fd.append('email', editEmail.trim());
+    if (emailChanged || phoneChanged) {
+      fd.append('current_password', contactPassword);
+    }
     try {
       const res = await api<{ user: User; token?: string }>('/api/users/me', {
         method: 'PATCH',
         body: fd,
       });
       if (res.token) setToken(res.token);
+      setContactPassword('');
       onUserUpdated(res.user);
       onRefreshChats();
       onToast('Контакты обновлены');
@@ -858,6 +869,22 @@ export const SettingsView: React.FC<Props> = ({
                   />
                 </div>
               </div>
+              {(editEmail.trim().toLowerCase() !== (me.email || '').toLowerCase() ||
+                editPhone.trim() !== (me.phone || '')) && (
+                <div>
+                  <label className="block text-[12px] font-medium text-tg-muted mb-1">
+                    Текущий пароль (для смены телефона или email)
+                  </label>
+                  <input
+                    type="password"
+                    value={contactPassword}
+                    onChange={(e) => setContactPassword(e.target.value)}
+                    placeholder="Введите текущий пароль"
+                    autoComplete="current-password"
+                    className="w-full h-10 px-3 rounded-xl glass-input text-[13.5px] text-tg-text focus:outline-none"
+                  />
+                </div>
+              )}
               <div className="flex items-center justify-between gap-2 pt-0.5">
                 <span className="text-[11.5px] text-tg-subtle">
                   {contactDirty ? 'Есть несохранённые изменения' : 'Все контакты актуальны'}
@@ -1496,16 +1523,18 @@ export const SettingsView: React.FC<Props> = ({
                       Заблокировать
                     </button>
                   )}
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePrefs({ appLockPin: '' });
-                      onToast('Код-пароль отключён');
-                    }}
-                    className="h-8 px-3 rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[12.5px] font-medium"
-                  >
-                    Отключить
-                  </button>
+                  {prefs.appLockPin && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        onUpdatePrefs({ appLockPin: '' });
+                        onToast('Код-пароль отключён');
+                      }}
+                      className="h-8 px-3 rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[12.5px] font-medium"
+                    >
+                      Отключить
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() => setPinSetupOpen((v) => !v)}

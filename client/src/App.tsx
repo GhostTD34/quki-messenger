@@ -132,6 +132,7 @@ export default function App() {
   } | null>(null);
 
   const [toasts, setToasts] = useState<Array<{ id: number; text: string }>>([]);
+  const [wsReconnecting, setWsReconnecting] = useState(false);
   const [appLocked, setAppLocked] = useState<boolean>(() => Boolean(getPrefs().appLockPin));
   const [pinEntry, setPinEntry] = useState('');
   const [pinError, setPinError] = useState(false);
@@ -346,11 +347,38 @@ export default function App() {
       const me = userRef.current;
       if (!me) return;
 
+      if (ev.type === 'ws:status') {
+        setWsReconnecting(ev.status === 'reconnecting');
+        return;
+      }
       if (ev.type === 'ws:reconnected') {
+        setWsReconnecting(false);
+        setTypingByChat({});
         refreshChats().catch(() => {});
+        refreshPosts().catch(() => {});
+        refreshStories().catch(() => {});
+        refreshNotes().catch(() => {});
         refreshNotifications().catch(() => {});
-        if (activeChatRef.current) {
-          selectChat(activeChatRef.current).catch(() => {});
+        const cid = activeChatRef.current;
+        if (cid) {
+          api<{ messages: Message[]; has_more: boolean }>(`/api/chats/${cid}/messages?limit=50`)
+            .then((res) => {
+              const fetched = res.messages || [];
+              setMessagesByChat((prev) => {
+                const existing = prev[cid] || [];
+                const maxFetchedId = fetched.length ? fetched[fetched.length - 1].id : 0;
+                const newerRealtime = existing.filter(
+                  (m) => m.id > maxFetchedId && !fetched.some((f) => f.id === m.id)
+                );
+                return { ...prev, [cid]: [...fetched, ...newerRealtime] };
+              });
+              setHasMoreByChat((prev) => ({ ...prev, [cid]: Boolean(res.has_more) }));
+              if (activeTabRef.current === 'chats' && activeChatRef.current === cid) {
+                setChats((prev) => prev.map((c) => (c.id === cid ? { ...c, unread_count: 0 } : c)));
+                api(`/api/chats/${cid}/read`, { method: 'POST' }).catch(() => {});
+              }
+            })
+            .catch(() => {});
         }
         return;
       }
@@ -787,7 +815,11 @@ export default function App() {
   );
 
   const handleLogout = useCallback(() => {
+    if (getToken()) {
+      api('/api/auth/logout', { method: 'POST' }).catch(() => {});
+    }
     socket.disconnect();
+    setWsReconnecting(false);
     setToken('');
     userRef.current = null;
     clearAllDrafts();
@@ -992,7 +1024,16 @@ export default function App() {
   const hideNavOnMobile = (isTelegramMode && activeChatId !== null) || (activeTab === 'clips' && Boolean(commentsPost));
 
   return (
-    <div className="h-full w-full flex flex-col md:flex-row overflow-hidden quki-ambient">
+    <div className="h-full w-full flex flex-col md:flex-row overflow-hidden quki-ambient relative">
+      {wsReconnecting && (
+        <div
+          role="status"
+          className="fixed top-[max(10px,env(safe-area-inset-top))] left-1/2 -translate-x-1/2 z-[70] px-3.5 py-1.5 rounded-full glass-popover text-[12px] font-medium text-amber-600 dark:text-amber-400 flex items-center gap-2 pointer-events-none"
+        >
+          <span className="w-2 h-2 rounded-full bg-amber-500 animate-pulse" />
+          <span>Переподключение...</span>
+        </div>
+      )}
       {/* Unified Primary Nav: Left vertical rail on Desktop + Single Constant 5-slot Dock on Mobile */}
       <AppNav
         me={user}
@@ -1471,6 +1512,7 @@ export default function App() {
           me={user}
           users={users}
           onClose={() => setNewChatOpen(false)}
+          onOpenSaved={openSavedMessages}
           onOpenChat={async (cid) => {
             await refreshChats();
             await selectChat(cid);

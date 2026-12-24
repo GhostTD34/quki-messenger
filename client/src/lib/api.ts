@@ -69,6 +69,7 @@ class SocketHub {
   private reconnectAttempt = 0;
   private lastPongAt = 0;
   private hasConnectedOnce = false;
+  private connectSeq = 0;
 
   private emit(ev: any) {
     this.listeners.forEach((fn) => {
@@ -130,6 +131,18 @@ class SocketHub {
     window.addEventListener('online', () => this.ensureConnected());
     document.addEventListener('visibilitychange', () => {
       if (!document.hidden) {
+        if (
+          this.ws &&
+          this.ws.readyState === WebSocket.OPEN &&
+          this.lastPongAt > 0 &&
+          Date.now() - this.lastPongAt > 25000
+        ) {
+          try {
+            this.ws.close();
+          } catch {}
+          void this.connect();
+          return;
+        }
         this.ensureConnected();
         if (this.ws && this.ws.readyState === WebSocket.OPEN) {
           this.send({ type: 'ping' });
@@ -149,17 +162,43 @@ class SocketHub {
     this.connect();
   }
 
-  connect() {
+  private scheduleReconnect() {
+    if (this.manualClose || !getToken()) return;
+    if (this.timer) window.clearTimeout(this.timer);
+    const delay = Math.min(8000, Math.round(700 * Math.pow(1.6, this.reconnectAttempt)));
+    this.reconnectAttempt += 1;
+    this.timer = window.setTimeout(() => {
+      void this.connect();
+    }, delay);
+  }
+
+  async connect() {
     const token = getToken();
     if (!token) return;
+    const seq = ++this.connectSeq;
     if (this.timer) {
       window.clearTimeout(this.timer);
       this.timer = null;
     }
     this.manualClose = false;
     this.bindLifecycle();
+    if (this.hasConnectedOnce) {
+      this.emit({ type: 'ws:status', status: 'reconnecting' });
+    }
+
+    let ticket = '';
+    try {
+      const res = await api<{ ticket: string }>('/api/auth/ws-ticket', { method: 'POST' });
+      ticket = res.ticket || '';
+    } catch {
+      if (this.manualClose || seq !== this.connectSeq || !getToken()) return;
+      this.scheduleReconnect();
+      return;
+    }
+
+    if (this.manualClose || seq !== this.connectSeq || !getToken() || !ticket) return;
     const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${proto}//${window.location.host}/ws?token=${encodeURIComponent(token)}`;
+    const url = `${proto}//${window.location.host}/ws?ticket=${encodeURIComponent(ticket)}`;
     if (this.ws) {
       try {
         this.ws.onopen = null;
@@ -177,6 +216,7 @@ class SocketHub {
       this.reconnectAttempt = 0;
       this.lastPongAt = Date.now();
       this.startHeartbeat();
+      this.emit({ type: 'ws:status', status: 'connected' });
       if (isReconnect) {
         this.emit({ type: 'ws:reconnected' });
       }
@@ -199,21 +239,22 @@ class SocketHub {
       this.stopHeartbeat();
       if (ev.code === 4001) {
         this.manualClose = true;
+        this.emit({ type: 'ws:status', status: 'connected' });
         authExpiredHandler?.();
         return;
       }
       if (!this.manualClose && getToken()) {
-        if (this.timer) window.clearTimeout(this.timer);
-        const delay = Math.min(8000, Math.round(700 * Math.pow(1.6, this.reconnectAttempt)));
-        this.reconnectAttempt += 1;
-        this.timer = window.setTimeout(() => this.connect(), delay);
+        this.emit({ type: 'ws:status', status: 'reconnecting' });
+        this.scheduleReconnect();
       }
     };
   }
 
   disconnect() {
     this.manualClose = true;
+    this.connectSeq += 1;
     this.hasConnectedOnce = false;
+    this.emit({ type: 'ws:status', status: 'connected' });
     if (this.timer) {
       window.clearTimeout(this.timer);
       this.timer = null;
