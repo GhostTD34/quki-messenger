@@ -36,6 +36,7 @@ import {
   X,
 } from 'lucide-react';
 import { SegmentedTabs, Select, SwitchRow } from './ui';
+import { ConfirmModal } from './Modals';
 import { api, setToken } from '../lib/api';
 import {
   playSpeakerTest,
@@ -155,6 +156,7 @@ export const SettingsView: React.FC<Props> = ({
 
   // Confirmations
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
+  const [quickLogoutOpen, setQuickLogoutOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [storageStats, setStorageStats] = useState(() => getStorageBreakdown());
@@ -2472,7 +2474,18 @@ export const SettingsView: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="px-4 py-3 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center gap-2">
+        <div className="px-2.5 pt-2 pb-1 border-t border-tg-border/60 shrink-0">
+          <button
+            type="button"
+            onClick={() => setQuickLogoutOpen(true)}
+            className="w-full h-[40px] px-2.5 rounded-xl flex items-center gap-2.5 text-[13.5px] font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 transition-colors"
+          >
+            <LogOut className="w-[18px] h-[18px] shrink-0" />
+            <span className="truncate">Выйти из аккаунта</span>
+          </button>
+        </div>
+
+        <div className="px-4 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center gap-2">
           <QukiLogo size={20} className="rounded-md" />
           <span className="text-[12px] font-medium text-tg-muted">Quki Messenger</span>
           <span className="ml-auto text-[11px] text-tg-subtle">v3.5</span>
@@ -2603,6 +2616,26 @@ export const SettingsView: React.FC<Props> = ({
                 </SettingsGroup>
               )}
 
+              <SettingsGroup>
+                <button
+                  type="button"
+                  onClick={() => setQuickLogoutOpen(true)}
+                  className="w-full min-h-[52px] px-4 py-3 flex items-center gap-3 text-left settings-row-interactive text-rose-600 dark:text-rose-400"
+                >
+                  <span className="w-8 h-8 rounded-lg bg-rose-500/15 flex items-center justify-center shrink-0">
+                    <LogOut className="w-[17px] h-[17px]" />
+                  </span>
+                  <span className="min-w-0 flex-1">
+                    <span className="block text-[14px] font-medium leading-[1.3]">
+                      Выйти из аккаунта
+                    </span>
+                    <span className="block text-[12px] text-tg-muted mt-0.5 truncate">
+                      @{me.username}
+                    </span>
+                  </span>
+                </button>
+              </SettingsGroup>
+
               <div className="pt-1 text-center text-[11.5px] text-tg-subtle">
                 Quki Messenger · v3.5
               </div>
@@ -2634,6 +2667,20 @@ export const SettingsView: React.FC<Props> = ({
           </>
         )}
       </div>
+
+      <ConfirmModal
+        open={quickLogoutOpen}
+        title="Выйти из аккаунта?"
+        description={`Вы выйдете из аккаунта @${me.username} на этом устройстве.`}
+        confirmLabel="Выйти"
+        cancelLabel="Отмена"
+        danger
+        onCancel={() => setQuickLogoutOpen(false)}
+        onConfirm={() => {
+          setQuickLogoutOpen(false);
+          onLogout();
+        }}
+      />
     </section>
   );
 };
