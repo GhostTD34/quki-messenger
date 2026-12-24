@@ -23,7 +23,7 @@ export const PageHeader: React.FC<PageHeaderProps> = ({
   className = '',
 }) => (
   <header
-    className={`sticky top-0 z-10 pt-[env(safe-area-inset-top)] px-4 glass-bar border-b shrink-0 ${className}`}
+    className={`sticky top-0 z-30 pt-[env(safe-area-inset-top)] px-4 glass-bar border-b shrink-0 ${className}`}
   >
     <div className={`${maxWidthClass} w-full mx-auto h-[56px] flex items-center justify-between gap-2`}>
       {children}

@@ -246,6 +246,20 @@ export const ProfileView: React.FC<Props> = ({
             <>
               <button
                 type="button"
+                onClick={() => setTab((t) => (t === 'saved' ? 'posts' : 'saved'))}
+                aria-label="Сохранённое"
+                title={tab === 'saved' ? 'Вернуться к публикациям' : 'Сохранённые публикации'}
+                className={`h-9 px-2.5 sm:px-3 rounded-xl flex items-center justify-center gap-1.5 text-[13px] font-medium transition-colors ${
+                  tab === 'saved'
+                    ? 'bg-tg-accent/15 text-tg-accent'
+                    : 'glass-btn text-tg-muted hover:text-tg-text hover:bg-tg-hover'
+                }`}
+              >
+                <Bookmark className={`w-4 h-4 ${tab === 'saved' ? 'fill-current' : ''}`} />
+                <span className="hidden sm:inline">Сохранённое</span>
+              </button>
+              <button
+                type="button"
                 onClick={onOpenNotifications}
                 aria-label="Уведомления"
                 title="Уведомления"
@@ -492,23 +506,37 @@ export const ProfileView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Unified Segmented Tabs: Публикации · Канал · Сохранённое */}
-        <div className="border-t border-tg-border/60 px-3 sm:px-0 py-3">
-          <SegmentedTabs
-            fullWidth={Boolean(linked_channel && profile.is_me)}
-            value={tab}
-            onChange={setTab}
-            options={[
-              { id: 'posts', label: 'Публикации', icon: <Grid className="w-3.5 h-3.5" /> },
-              ...(linked_channel
-                ? [{ id: 'channel' as const, label: 'Канал', icon: <Megaphone className="w-3.5 h-3.5" /> }]
-                : []),
-              ...(profile.is_me
-                ? [{ id: 'saved' as const, label: 'Сохранённое', icon: <Bookmark className="w-3.5 h-3.5" /> }]
-                : []),
-            ]}
-          />
-        </div>
+        {/* Clean Profile Navigation: show tabs ONLY when a channel is linked, or a compact bar when viewing Saved */}
+        {tab === 'saved' ? (
+          <div className="border-t border-tg-border/60 px-3 sm:px-0 py-2.5 flex items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setTab('posts')}
+              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-tg-muted hover:text-tg-text transition-colors"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Публикации</span>
+            </button>
+            <div className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-tg-text">
+              <Bookmark className="w-4 h-4 text-tg-accent fill-current" />
+              <span>Сохранённое</span>
+            </div>
+            <div className="w-[96px]" aria-hidden="true" />
+          </div>
+        ) : linked_channel ? (
+          <div className="border-t border-tg-border/60 px-3 sm:px-0 py-3 flex justify-center">
+            <SegmentedTabs
+              value={tab}
+              onChange={setTab}
+              options={[
+                { id: 'posts', label: 'Публикации', icon: <Grid className="w-3.5 h-3.5" /> },
+                { id: 'channel', label: 'Канал', icon: <Megaphone className="w-3.5 h-3.5" /> },
+              ]}
+            />
+          </div>
+        ) : (
+          <div className="border-t border-tg-border/60 mb-3" />
+        )}
 
         {/* Channel Tab (Channel-to-Profile Sync!) */}
         {tab === 'channel' && linked_channel ? (

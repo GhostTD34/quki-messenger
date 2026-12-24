@@ -576,7 +576,7 @@ export const FeedView: React.FC<FeedProps> = ({
             <div
               role="listbox"
               aria-label="Выбор ленты"
-              className="absolute left-0 top-full mt-1.5 w-[180px] glass-popover rounded-2xl p-1.5 z-30"
+              className="absolute left-0 top-full mt-1.5 w-[180px] glass-popover rounded-2xl p-1.5 z-50"
             >
               {(
                 [
