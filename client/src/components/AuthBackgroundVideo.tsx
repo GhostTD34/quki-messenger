@@ -95,7 +95,7 @@ export const AuthBackgroundVideo: React.FC<Props> = ({ className = '' }) => {
       >
         {/* Instant-load poster layer (prevents any black flash before video decodes) */}
         <img
-          src="/assets/auth-bg-poster.jpg"
+          src="/assets/auth-bg-poster.jpg?v=2"
           alt=""
           aria-hidden="true"
           className="absolute inset-0 w-full h-full object-cover scale-[1.02]"
@@ -105,8 +105,8 @@ export const AuthBackgroundVideo: React.FC<Props> = ({ className = '' }) => {
         {(!motionRestricted || !paused) && (
           <video
             ref={videoRef}
-            src="/assets/auth-bg.mp4"
-            poster="/assets/auth-bg-poster.jpg"
+            src="/assets/auth-bg.mp4?v=2"
+            poster="/assets/auth-bg-poster.jpg?v=2"
             autoPlay={!paused}
             loop
             muted
