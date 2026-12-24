@@ -95,18 +95,18 @@ export const AuthBackgroundVideo: React.FC<Props> = ({ className = '' }) => {
       >
         {/* Instant-load poster layer (prevents any black flash before video decodes) */}
         <img
-          src="/assets/auth-bg-poster.jpg?v=4"
+          src="/assets/auth-bg-poster.jpg?v=5"
           alt=""
           aria-hidden="true"
-          className="absolute inset-0 w-full h-full object-cover scale-[1.02]"
+          className="absolute inset-0 w-full h-full object-cover"
         />
 
         {/* Seamless looping Quki motion-graphics video */}
         {(!motionRestricted || !paused) && (
           <video
             ref={videoRef}
-            src="/assets/auth-bg.mp4?v=4"
-            poster="/assets/auth-bg-poster.jpg?v=4"
+            src="/assets/auth-bg.mp4?v=5"
+            poster="/assets/auth-bg-poster.jpg?v=5"
             autoPlay={!paused}
             loop
             muted
@@ -118,7 +118,7 @@ export const AuthBackgroundVideo: React.FC<Props> = ({ className = '' }) => {
             tabIndex={-1}
             onLoadedData={() => setVideoReady(true)}
             onCanPlay={() => setVideoReady(true)}
-            className={`absolute inset-0 w-full h-full object-cover scale-[1.02] transition-opacity duration-700 ${
+            className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${
               videoReady ? 'opacity-100' : 'opacity-0'
             }`}
           />
