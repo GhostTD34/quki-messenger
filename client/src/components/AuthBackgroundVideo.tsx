@@ -125,7 +125,7 @@ export const AuthBackgroundVideo: React.FC<Props> = ({ className = '' }) => {
         )}
 
         {/* Theme-adaptive readability scrim */}
-        <div className="absolute inset-0 bg-white/35 backdrop-blur-[2px] dark:bg-[radial-gradient(circle_at_center,rgba(6,9,17,0.18)_0%,rgba(6,9,17,0.58)_100%)] dark:backdrop-blur-0" />
+        <div className="absolute inset-0 bg-white/35 backdrop-blur-[2px] dark:bg-transparent dark:bg-[radial-gradient(circle_at_center,rgba(6,9,17,0.18)_0%,rgba(6,9,17,0.58)_100%)] dark:backdrop-blur-0" />
       </div>
 
       {/* Subtle pause/play control in bottom-right corner */}
