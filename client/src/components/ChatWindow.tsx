@@ -1,4 +1,4 @@
-import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowLeft,
@@ -13,6 +13,7 @@ import {
   Eye,
   Flame,
   Forward,
+  Image as ImageIcon,
   Info,
   Megaphone,
   Mic,
@@ -44,6 +45,10 @@ import { getDraft, getPrefs, setDraft } from '../lib/prefs';
 import { RichText } from '../lib/richText';
 import type { Chat, Message, Post, User } from '../types';
 import { QukiLogo } from './QukiLogo';
+import { CHAT_THEMES, COMPOSER_EMOJIS, EXTRA_REACTIONS, isBigEmojiText, QUICK_REACTIONS, senderColor } from './chat/chatConstants';
+import { VoiceBubble } from './chat/VoiceBubble';
+import { VideoCircleBubble } from './chat/VideoCircleBubble';
+import { ConfirmModal } from './Modals';
 
 interface Props {
   me: User;
@@ -72,326 +77,6 @@ interface Props {
   onZoomImage: (url: string) => void;
   onToast: (msg: string) => void;
 }
-
-const CHAT_THEMES: Array<{
-  id: Chat['theme'];
-  label: string;
-  darkColor: string;
-  lightColor: string;
-}> = [
-  { id: 'obsidian', label: 'Классический', darkColor: '#2B5278', lightColor: '#DFF7CE' },
-  { id: 'neon', label: 'Индиго', darkColor: '#5A4E9E', lightColor: '#DDD6FE' },
-  { id: 'aurora', label: 'Изумруд', darkColor: '#225444', lightColor: '#BBF7D0' },
-  { id: 'sunset', label: 'Монохром', darkColor: '#36363A', lightColor: '#D1D5DB' },
-];
-
-const QUICK_REACTIONS = ['❤️', '🔥', '👍', '😂'];
-const EXTRA_REACTIONS = ['❤️', '🔥', '👍', '😂', '😮', '😢', '👏', '🎉', '🙏', '💯', '🤩', '🫡'];
-const COMPOSER_EMOJIS = [
-  '😀', '😂', '🥹', '😍', '🤩', '😎', '🥳', '🤔',
-  '😴', '😭', '🤯', '🫡', '❤️', '🧡', '💙', '🔥',
-  '✨', '💯', '👍', '👎', '👏', '🙏', '🤝', '🎉',
-  '🚀', '🎧', '☕', '🌙', '⚡', '💎', '📍', '👀',
-];
-
-function isBigEmojiText(t: string): boolean {
-  const s = t.trim();
-  if (!s || s.length > 14 || /[a-zA-Zа-яА-ЯёЁ0-9\s]/.test(s)) return false;
-  return /^(?:\p{Extended_Pictographic}|\uFE0F|\u200D){1,3}$/u.test(s);
-}
-
-const SENDER_COLORS = [
-  'text-sky-600 dark:text-sky-400',
-  'text-emerald-600 dark:text-emerald-400',
-  'text-amber-600 dark:text-amber-400',
-  'text-violet-600 dark:text-violet-400',
-  'text-rose-600 dark:text-rose-400',
-  'text-cyan-600 dark:text-cyan-400',
-];
-
-function senderColor(userId: number): string {
-  return SENDER_COLORS[userId % SENDER_COLORS.length];
-}
-
-/* Custom seekable, singleton Telegram Voice Bubble */
-const VoiceBubble: React.FC<{ url: string; duration: number; isOut: boolean }> = ({
-  url,
-  duration,
-  isOut,
-}) => {
-  const voiceId = useId();
-  const audioRef = useRef<HTMLAudioElement>(null);
-  const [playing, setPlaying] = useState(false);
-  const [progress, setProgress] = useState(0);
-  const [curTime, setCurTime] = useState(0);
-  const [rate, setRate] = useState<1 | 1.5 | 2>(1);
-
-  const bars = useMemo(() => {
-    let seed = 0;
-    for (let i = 0; i < url.length; i++) seed = (seed * 31 + url.charCodeAt(i)) | 0;
-    return Array.from({ length: 18 }, (_, idx) => {
-      seed = (seed * 1664525 + 1013904223 + idx) | 0;
-      return 28 + (Math.abs(seed) % 68);
-    });
-  }, [url]);
-
-  const cycleRate = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const next: 1 | 1.5 | 2 = rate === 1 ? 1.5 : rate === 1.5 ? 2 : 1;
-    setRate(next);
-    if (audioRef.current) audioRef.current.playbackRate = next;
-  };
-
-  useEffect(() => {
-    const onOther = (e: Event) => {
-      const detail = (e as CustomEvent<string>).detail;
-      if (detail !== voiceId && audioRef.current && !audioRef.current.paused) {
-        audioRef.current.pause();
-        setPlaying(false);
-      }
-    };
-    window.addEventListener('quki:voice-play', onOther);
-    return () => window.removeEventListener('quki:voice-play', onOther);
-  }, [voiceId]);
-
-  const toggle = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const a = audioRef.current;
-    if (!a) return;
-    if (playing) {
-      a.pause();
-      setPlaying(false);
-    } else {
-      window.dispatchEvent(new CustomEvent('quki:voice-play', { detail: voiceId }));
-      a.muted = false;
-      a.play()
-        .then(() => setPlaying(true))
-        .catch(() => {
-          a.load();
-          a.play().then(() => setPlaying(true)).catch(() => {});
-        });
-    }
-  };
-
-  const seek = (e: React.MouseEvent<HTMLDivElement>) => {
-    e.stopPropagation();
-    const a = audioRef.current;
-    if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const ratio = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
-    a.currentTime = ratio * a.duration;
-    setProgress(ratio * 100);
-  };
-
-  const displaySec = playing ? Math.floor(curTime) : duration || 3;
-  const fmt = `${Math.floor(displaySec / 60)}:${String(displaySec % 60).padStart(2, '0')}`;
-
-  return (
-    <div className="flex items-center gap-2.5 py-0.5 min-w-[205px] max-w-[240px]">
-      <audio
-        ref={audioRef}
-        src={url}
-        preload="metadata"
-        playsInline
-        onTimeUpdate={() => {
-          const a = audioRef.current;
-          if (!a || !Number.isFinite(a.duration) || a.duration <= 0) return;
-          setCurTime(a.currentTime);
-          setProgress((a.currentTime / a.duration) * 100);
-        }}
-        onEnded={() => {
-          setPlaying(false);
-          setProgress(0);
-          setCurTime(0);
-        }}
-      />
-      <button
-        type="button"
-        onClick={toggle}
-        aria-label={playing ? 'Пауза' : 'Воспроизвести голосовое'}
-        className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 transition-transform active:scale-95 text-white ${
-          isOut ? 'bg-tg-accent dark:bg-white/25' : 'bg-tg-accent'
-        }`}
-      >
-        {playing ? (
-          <Pause className="w-4 h-4 fill-current" />
-        ) : (
-          <Play className="w-4 h-4 fill-current translate-x-[1px]" />
-        )}
-      </button>
-
-      <div className="flex-1 min-w-0">
-        <div
-          onClick={seek}
-          role="slider"
-          aria-label="Перемотка голосового"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(progress)}
-          tabIndex={0}
-          className="flex items-center gap-[2.5px] h-6 cursor-pointer"
-        >
-          {bars.map((h, i) => {
-            const pct = (i / bars.length) * 100;
-            const active = pct <= progress;
-            return (
-              <span
-                key={i}
-                style={{
-                  height: `${Math.round((h / 100) * 20)}px`,
-                  backgroundColor: active && isOut ? 'var(--tg-quote-out-border)' : undefined,
-                }}
-                className={`w-[2.5px] rounded-full transition-colors ${
-                  active
-                    ? isOut
-                      ? ''
-                      : 'bg-tg-accent'
-                    : isOut
-                    ? 'bg-black/20 dark:bg-white/30'
-                    : 'bg-tg-muted/40'
-                }`}
-              />
-            );
-          })}
-        </div>
-        <div className="flex items-center justify-between text-[11px] opacity-75 leading-none mt-0.5">
-          <span>{fmt}</span>
-          <button
-            type="button"
-            onClick={cycleRate}
-            className="px-1.5 py-0.5 rounded bg-black/10 dark:bg-white/15 font-semibold hover:opacity-100"
-          >
-            {rate}×
-          </button>
-        </div>
-      </div>
-    </div>
-  );
-};
-
-/* Telegram-authentic Circular Video Note (Видео-кружочек) */
-const VideoCircleBubble: React.FC<{
-  url: string;
-  duration: number;
-  createdAt: number;
-  isOut: boolean;
-  isRead: boolean;
-}> = ({ url, duration, createdAt, isOut, isRead }) => {
-  const circleId = useId();
-  const wrapRef = useRef<HTMLDivElement>(null);
-  const vidRef = useRef<HTMLVideoElement>(null);
-  const [muted, setMuted] = useState(true);
-  const [progress, setProgress] = useState(0);
-
-  useEffect(() => {
-    const onOther = (e: Event) => {
-      const detail = (e as CustomEvent<string>).detail;
-      if (detail !== circleId && vidRef.current && !vidRef.current.muted) {
-        vidRef.current.muted = true;
-        setMuted(true);
-      }
-    };
-    window.addEventListener('quki:voice-play', onOther);
-    return () => window.removeEventListener('quki:voice-play', onOther);
-  }, [circleId]);
-
-  useEffect(() => {
-    const el = wrapRef.current;
-    const vid = vidRef.current;
-    if (!el || !vid || typeof IntersectionObserver === 'undefined') return;
-    const io = new IntersectionObserver(
-      ([entry]) => {
-        if (entry.isIntersecting) {
-          vid.play().catch(() => {});
-        } else {
-          vid.pause();
-          if (!vid.muted) {
-            vid.muted = true;
-            setMuted(true);
-          }
-        }
-      },
-      { threshold: 0.25 }
-    );
-    io.observe(el);
-    return () => io.disconnect();
-  }, []);
-
-  const toggleSound = (e: React.MouseEvent) => {
-    e.stopPropagation();
-    const v = vidRef.current;
-    if (!v) return;
-    if (muted) {
-      window.dispatchEvent(new CustomEvent('quki:voice-play', { detail: circleId }));
-      v.muted = false;
-      v.currentTime = 0;
-      v.play().catch(() => {});
-      setMuted(false);
-    } else {
-      v.muted = true;
-      setMuted(true);
-    }
-  };
-
-  const radius = 102;
-  const circ = 2 * Math.PI * radius;
-  const safeDur = Math.max(1, duration || 5);
-  const durFmt = `${Math.floor(safeDur / 60)}:${String(safeDur % 60).padStart(2, '0')}`;
-
-  return (
-    <div ref={wrapRef} className="relative w-[212px] h-[212px] cursor-pointer select-none" onClick={toggleSound}>
-      <video
-        ref={vidRef}
-        src={url}
-        loop
-        muted={muted}
-        playsInline
-        preload="metadata"
-        onTimeUpdate={(e) => {
-          const v = e.currentTarget;
-          if (Number.isFinite(v.duration) && v.duration > 0) {
-            setProgress((v.currentTime / v.duration) * 100);
-          }
-        }}
-        className="w-full h-full rounded-full object-cover shadow-lg border-2 border-tg-border"
-      />
-      {/* Circular progress SVG ring */}
-      <svg
-        className="absolute inset-0 w-full h-full -rotate-90 pointer-events-none"
-        viewBox="0 0 212 212"
-      >
-        <circle
-          cx="106"
-          cy="106"
-          r={radius}
-          fill="none"
-          stroke="rgb(var(--tg-accent) / 0.9)"
-          strokeWidth="3"
-          strokeDasharray={circ}
-          strokeDashoffset={circ - (circ * progress) / 100}
-          strokeLinecap="round"
-        />
-      </svg>
-
-      {/* Mute / Duration badge */}
-      <span className="absolute top-3 left-3 inline-flex items-center gap-1 px-2 py-0.5 rounded-full glass-dark-pill-flat text-white text-[11px]">
-        {muted ? <VolumeX className="w-3 h-3" /> : <Volume2 className="w-3 h-3" />}
-        <span>{durFmt}</span>
-      </span>
-
-      {/* Timestamp pill */}
-      <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full glass-dark-pill-flat text-white text-[11px]">
-        {formatTime(createdAt)}
-        {isOut &&
-          (isRead ? (
-            <CheckCheck className="w-3.5 h-3.5 text-[#6CC1FF]" />
-          ) : (
-            <Check className="w-3.5 h-3.5" />
-          ))}
-      </span>
-    </div>
-  );
-};
 
 export const ChatWindow: React.FC<Props> = ({
   me,
@@ -425,6 +110,11 @@ export const ChatWindow: React.FC<Props> = ({
   const [editingMsg, setEditingMsg] = useState<Message | null>(null);
   const [secretMode, setSecretMode] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
+  const [attachMenuOpen, setAttachMenuOpen] = useState(false);
+  const [confirmAction, setConfirmAction] = useState<null | {
+    type: 'clear' | 'block' | 'delete';
+    msgId?: number;
+  }>(null);
   const [emojiOpen, setEmojiOpen] = useState(false);
   const [moreReactId, setMoreReactId] = useState<number | null>(null);
   const [pendingMedia, setPendingMedia] = useState<{ file: File; url: string; isVideo: boolean } | null>(null);
@@ -443,9 +133,12 @@ export const ChatWindow: React.FC<Props> = ({
 
   const scrollRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const secretFileRef = useRef<HTMLInputElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const liveVideoPreviewRef = useRef<HTMLVideoElement>(null);
   const typingTimer = useRef<number | null>(null);
+  const draftSyncTimerRef = useRef<number | null>(null);
+  const pendingDraftRef = useRef<{ chatId: number; text: string } | null>(null);
   const recorderRef = useRef<MediaRecorder | null>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const recCanceledRef = useRef(false);
@@ -460,6 +153,7 @@ export const ChatWindow: React.FC<Props> = ({
   activeChatIdRef.current = chat?.id ?? null;
   const themeWrapRef = useRef<HTMLDivElement>(null);
   const emojiWrapRef = useRef<HTMLDivElement>(null);
+  const attachWrapRef = useRef<HTMLDivElement>(null);
   const recStartingRef = useRef(false);
   const recAutoStopRef = useRef<number | null>(null);
   const pendingUrlRef = useRef<string | null>(null);
@@ -470,6 +164,7 @@ export const ChatWindow: React.FC<Props> = ({
       pendingUrlRef.current = null;
     }
     setPendingMedia(null);
+    setSecretMode(false);
   };
 
   const cleanupRecording = () => {
@@ -511,6 +206,15 @@ export const ChatWindow: React.FC<Props> = ({
       clearPendingMedia();
       cleanupRecording();
       if (typingTimer.current) window.clearTimeout(typingTimer.current);
+      if (draftSyncTimerRef.current) {
+        window.clearTimeout(draftSyncTimerRef.current);
+        draftSyncTimerRef.current = null;
+      }
+      if (pendingDraftRef.current) {
+        const { chatId, text: dText } = pendingDraftRef.current;
+        pendingDraftRef.current = null;
+        onDraftChange?.(chatId, dText);
+      }
     };
   }, [chat?.id]);
 
@@ -523,11 +227,12 @@ export const ChatWindow: React.FC<Props> = ({
   }, [recordingMode]);
 
   useEffect(() => {
-    if (!menuOpen && !emojiOpen && activeActionMsgId === null && !searchOpen) return;
+    if (!menuOpen && !emojiOpen && !attachMenuOpen && activeActionMsgId === null && !searchOpen) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMenuOpen(false);
         setEmojiOpen(false);
+        setAttachMenuOpen(false);
         setMoreReactId(null);
         setActiveActionMsgId(null);
         if (searchOpen) {
@@ -544,6 +249,9 @@ export const ChatWindow: React.FC<Props> = ({
       if (emojiOpen && !emojiWrapRef.current?.contains(e.target as Node)) {
         setEmojiOpen(false);
       }
+      if (attachMenuOpen && !attachWrapRef.current?.contains(e.target as Node)) {
+        setAttachMenuOpen(false);
+      }
     };
     window.addEventListener('keydown', onKey);
     document.addEventListener('pointerdown', onDown);
@@ -551,7 +259,7 @@ export const ChatWindow: React.FC<Props> = ({
       window.removeEventListener('keydown', onKey);
       document.removeEventListener('pointerdown', onDown);
     };
-  }, [menuOpen, emojiOpen, activeActionMsgId, searchOpen]);
+  }, [menuOpen, emojiOpen, attachMenuOpen, activeActionMsgId, searchOpen]);
 
   useEffect(() => {
     if (recordingMode === 'none') {
@@ -767,6 +475,11 @@ export const ChatWindow: React.FC<Props> = ({
         clearPendingMedia();
         setText('');
         setDraft(chat.id, '');
+        if (draftSyncTimerRef.current) {
+          window.clearTimeout(draftSyncTimerRef.current);
+          draftSyncTimerRef.current = null;
+        }
+        pendingDraftRef.current = null;
         onDraftChange?.(chat.id, '');
         setReplyTo(null);
         setSecretMode(false);
@@ -797,6 +510,11 @@ export const ChatWindow: React.FC<Props> = ({
     const savedText = text;
     setText('');
     setDraft(chat.id, '');
+    if (draftSyncTimerRef.current) {
+      window.clearTimeout(draftSyncTimerRef.current);
+      draftSyncTimerRef.current = null;
+    }
+    pendingDraftRef.current = null;
     onDraftChange?.(chat.id, '');
     socket.send({ type: 'typing', chat_id: chat.id, is_typing: false });
     const fd = new FormData();
@@ -820,7 +538,16 @@ export const ChatWindow: React.FC<Props> = ({
     setText(val);
     if (editingMsg) return;
     setDraft(chat.id, val);
-    onDraftChange?.(chat.id, val);
+    pendingDraftRef.current = { chatId: chat.id, text: val };
+    if (draftSyncTimerRef.current) window.clearTimeout(draftSyncTimerRef.current);
+    draftSyncTimerRef.current = window.setTimeout(() => {
+      draftSyncTimerRef.current = null;
+      if (pendingDraftRef.current) {
+        const { chatId, text: dText } = pendingDraftRef.current;
+        pendingDraftRef.current = null;
+        onDraftChange?.(chatId, dText);
+      }
+    }, 400);
     if (me.privacy_typing === false) return;
     socket.send({ type: 'typing', chat_id: chat.id, is_typing: true });
     if (typingTimer.current) window.clearTimeout(typingTimer.current);
@@ -1270,7 +997,10 @@ export const ChatWindow: React.FC<Props> = ({
                   <div className="my-1 border-t border-black/5 dark:border-white/10" />
                   <button
                     type="button"
-                    onClick={clearHistory}
+                    onClick={() => {
+                      setMenuOpen(false);
+                      setConfirmAction({ type: 'clear' });
+                    }}
                     className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-rose-500"
                   >
                     <Eraser className="w-4 h-4" /> Очистить историю
@@ -1281,7 +1011,10 @@ export const ChatWindow: React.FC<Props> = ({
               {chat.type === 'dm' && !chat.is_saved && chat.other_user && (
                 <button
                   type="button"
-                  onClick={blockPeer}
+                  onClick={() => {
+                    setMenuOpen(false);
+                    setConfirmAction({ type: 'block' });
+                  }}
                   className="w-full px-3.5 py-2 flex items-center gap-2.5 hover:bg-tg-hover text-rose-500"
                 >
                   <Ban className="w-4 h-4" /> Заблокировать
@@ -1417,16 +1150,25 @@ export const ChatWindow: React.FC<Props> = ({
               const hasMediaBlock =
                 m.kind === 'image' || m.kind === 'video' || m.kind === 'shared_post';
 
-              const bubbleRounding = isOut
-                ? `rounded-[16px] ${samePrev ? 'rounded-tr-[6px]' : ''} ${
-                    !sameNext ? 'rounded-br-[4px]' : 'rounded-br-[6px]'
-                  }`
-                : `rounded-[16px] ${samePrev ? 'rounded-tl-[6px]' : ''} ${
-                    !sameNext ? 'rounded-bl-[4px]' : 'rounded-bl-[6px]'
-                  }`;
+              const baseR = 'var(--chat-bubble-radius, 16px)';
+              const bubbleStyle = isPureVisual
+                ? undefined
+                : isOut
+                ? {
+                    borderTopLeftRadius: baseR,
+                    borderBottomLeftRadius: baseR,
+                    borderTopRightRadius: samePrev ? '6px' : baseR,
+                    borderBottomRightRadius: sameNext ? '6px' : '4px',
+                  }
+                : {
+                    borderTopRightRadius: baseR,
+                    borderBottomRightRadius: baseR,
+                    borderTopLeftRadius: samePrev ? '6px' : baseR,
+                    borderBottomLeftRadius: sameNext ? '6px' : '4px',
+                  };
 
               const isActionOpen = activeActionMsgId === m.id;
-              const pillPosition = idx === 0 ? 'top-full mt-1.5' : '-top-9';
+              const pillPosition = idx < 2 ? 'top-full mt-1.5' : '-top-11';
 
               return (
                 <React.Fragment key={m.id}>
@@ -1474,7 +1216,8 @@ export const ChatWindow: React.FC<Props> = ({
                               title="Удалить видеосообщение"
                               onClick={(e) => {
                                 e.stopPropagation();
-                                deleteMsg(m.id);
+                                setActiveActionMsgId(null);
+                                setConfirmAction({ type: 'delete', msgId: m.id });
                               }}
                               className="w-8 h-8 rounded-full glass-btn flex items-center justify-center text-rose-500 hover:bg-tg-hover"
                             >
@@ -1506,11 +1249,7 @@ export const ChatWindow: React.FC<Props> = ({
                             json: { emoji: prefs.quickReaction },
                           }).catch(() => {});
                         }}
-                        style={
-                          isPureVisual
-                            ? undefined
-                            : { borderRadius: 'var(--chat-bubble-radius, 16px)' }
-                        }
+                        style={bubbleStyle}
                         className={`relative ${
                           hasMediaBlock
                             ? isChannel
@@ -1519,11 +1258,11 @@ export const ChatWindow: React.FC<Props> = ({
                             : ''
                         } ${
                           isPureVisual
-                            ? 'p-1'
+                            ? 'p-1 rounded-[16px]'
                             : prefs.density === 'compact'
                             ? 'px-2.5 py-1.5'
                             : 'px-3 py-2'
-                        } ${bubbleRounding} ${
+                        } ${
                           isOut
                             ? 'glass-bubble-out text-[var(--tg-bubble-out-text)]'
                             : 'glass-bubble-in text-tg-text'
@@ -1619,7 +1358,10 @@ export const ChatWindow: React.FC<Props> = ({
                                 type="button"
                                 title="Удалить"
                                 aria-label="Удалить"
-                                onClick={() => deleteMsg(m.id)}
+                                onClick={() => {
+                                  setActiveActionMsgId(null);
+                                  setConfirmAction({ type: 'delete', msgId: m.id });
+                                }}
                                 className="w-7 h-7 rounded-full flex items-center justify-center text-rose-500 hover:bg-tg-hover"
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
@@ -2157,6 +1899,23 @@ export const ChatWindow: React.FC<Props> = ({
                 hidden
                 onChange={handleFile}
               />
+              <input
+                ref={secretFileRef}
+                type="file"
+                accept="image/*"
+                hidden
+                onChange={(e) => {
+                  const f = e.target.files?.[0];
+                  e.target.value = '';
+                  if (!f) return;
+                  if (!f.type.startsWith('image/')) {
+                    onToast('Для режима 1× выберите изображение');
+                    return;
+                  }
+                  stageAttachment(f);
+                  setSecretMode(true);
+                }}
+              />
 
               {recordingMode === 'voice' ? (
                 <div className="flex-1 flex items-center justify-between px-2 py-1.5">
@@ -2206,36 +1965,56 @@ export const ChatWindow: React.FC<Props> = ({
                     )}
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => fileRef.current?.click()}
-                    aria-label="Прикрепить медиа"
-                    title="Прикрепить фото или видео"
-                    className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
-                  >
-                    <Paperclip className="w-[19px] h-[19px]" />
-                  </button>
-
-                  {!isChannel && !editingMsg && (
+                  <div ref={attachWrapRef} className="relative shrink-0">
                     <button
                       type="button"
                       onClick={() => {
-                        const next = !secretMode;
-                        setSecretMode(next);
-                        if (next) onToast('Режим 1×: фото сгорит после просмотра');
+                        if (isChannel || editingMsg) {
+                          setSecretMode(false);
+                          fileRef.current?.click();
+                          return;
+                        }
+                        setAttachMenuOpen((v) => !v);
                       }}
-                      aria-label="Секретное фото (1 просмотр)"
-                      title="Секретное фото (1 просмотр)"
-                      className={`w-8 h-9 sm:w-auto sm:px-2 rounded-full text-[11.5px] font-medium flex items-center justify-center gap-1 transition-colors shrink-0 ${
-                        secretMode
-                          ? 'bg-amber-500/15 text-amber-600 dark:text-amber-400'
+                      aria-label="Прикрепить медиа"
+                      title="Прикрепить фото или видео"
+                      className={`w-9 h-9 rounded-full flex items-center justify-center transition-colors shrink-0 ${
+                        attachMenuOpen || secretMode
+                          ? 'text-tg-accent bg-tg-accent/10'
                           : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
                       }`}
                     >
-                      <Flame className="w-4 h-4" />
-                      <span className="hidden sm:inline">1×</span>
+                      <Paperclip className="w-[19px] h-[19px]" />
                     </button>
-                  )}
+
+                    {attachMenuOpen && (
+                      <div className="absolute bottom-12 left-0 w-[216px] glass-popover rounded-2xl py-1.5 text-[13px] z-40">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            setSecretMode(false);
+                            fileRef.current?.click();
+                          }}
+                          className="w-full px-3.5 py-2 flex items-center gap-2.5 text-tg-text hover:bg-tg-hover text-left"
+                        >
+                          <ImageIcon className="w-4 h-4 text-tg-muted shrink-0" />
+                          <span>Фото или видео</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setAttachMenuOpen(false);
+                            secretFileRef.current?.click();
+                          }}
+                          className="w-full px-3.5 py-2 flex items-center gap-2.5 text-tg-text hover:bg-tg-hover text-left"
+                        >
+                          <Flame className="w-4 h-4 text-amber-500 shrink-0" />
+                          <span>Секретное фото (1×)</span>
+                        </button>
+                      </div>
+                    )}
+                  </div>
 
                   <textarea
                     ref={textareaRef}
@@ -2329,6 +2108,41 @@ export const ChatWindow: React.FC<Props> = ({
           Вы подписаны на канал «{chat.title}»
         </div>
       )}
+
+      <ConfirmModal
+        open={confirmAction !== null}
+        title={
+          confirmAction?.type === 'clear'
+            ? 'Очистить историю чата?'
+            : confirmAction?.type === 'block'
+            ? 'Заблокировать пользователя?'
+            : 'Удалить сообщение?'
+        }
+        description={
+          confirmAction?.type === 'clear'
+            ? 'Все сообщения в этом чате будут удалены без возможности восстановления.'
+            : confirmAction?.type === 'block'
+            ? `${chat.other_user?.display_name || 'Пользователь'} не сможет писать вам сообщения и звонить.`
+            : 'Сообщение будет удалено без возможности восстановления.'
+        }
+        confirmLabel={
+          confirmAction?.type === 'clear'
+            ? 'Очистить'
+            : confirmAction?.type === 'block'
+            ? 'Заблокировать'
+            : 'Удалить'
+        }
+        danger
+        onCancel={() => setConfirmAction(null)}
+        onConfirm={() => {
+          const action = confirmAction;
+          setConfirmAction(null);
+          if (!action) return;
+          if (action.type === 'clear') clearHistory();
+          else if (action.type === 'block') blockPeer();
+          else if (action.type === 'delete' && action.msgId != null) deleteMsg(action.msgId);
+        }}
+      />
     </section>
   );
 };

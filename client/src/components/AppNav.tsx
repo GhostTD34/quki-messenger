@@ -1,5 +1,5 @@
 import React from 'react';
-import { Bell, Clapperboard, Home, MessageCircle, Plus, Settings } from 'lucide-react';
+import { Bell, Clapperboard, Compass, Home, MessageCircle, Plus, Settings } from 'lucide-react';
 import type { MainTab, User } from '../types';
 import { QukiLogo } from './QukiLogo';
 
@@ -20,7 +20,7 @@ interface Props {
  * - Mobile (< md): Constant docked 5-slot bar [Чаты | Лента | + | Qukis | Профиль] (never morphs!)
  * - Desktop (md+): Constant left vertical rail with logo + 5 main slots + Activity Bell + Settings gear.
  */
-export const AppNav: React.FC<Props> = ({
+export const AppNav = React.memo<Props>(({
   me,
   activeTab,
   isOwnProfile = true,
@@ -32,7 +32,9 @@ export const AppNav: React.FC<Props> = ({
   onOpenNotifications,
 }) => {
   const isClips = activeTab === 'clips';
-  const isFeedActive = activeTab === 'feed' || activeTab === 'explore';
+  const isFeedActiveDesktop = activeTab === 'feed';
+  const isExploreActive = activeTab === 'explore';
+  const isFeedActiveMobile = activeTab === 'feed' || activeTab === 'explore';
   const isProfileActive = activeTab === 'profile' && isOwnProfile;
 
   const badgeText = totalUnread > 99 ? '99+' : String(totalUnread);
@@ -42,7 +44,7 @@ export const AppNav: React.FC<Props> = ({
       {/* ==================== DESKTOP LEFT RAIL (md+) ==================== */}
       <aside
         aria-label="Основная навигация"
-        className="hidden md:flex w-[74px] shrink-0 h-full glass-sidebar flex-col items-center py-3.5 px-1.5 gap-1.5 z-20 select-none"
+        className="hidden md:flex w-[72px] shrink-0 h-full glass-sidebar flex-col items-center py-3.5 px-1.5 gap-1.5 z-20 select-none"
       >
         <button
           type="button"
@@ -58,7 +60,7 @@ export const AppNav: React.FC<Props> = ({
           type="button"
           onClick={() => onSelectTab('chats')}
           title="Чаты"
-          className={`w-full py-2 rounded-2xl flex flex-col items-center gap-0.5 transition-colors relative ${
+          className={`w-full py-2 rounded-xl flex flex-col items-center gap-0.5 transition-colors relative ${
             activeTab === 'chats'
               ? 'bg-tg-accent/15 text-tg-accent'
               : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
@@ -72,7 +74,7 @@ export const AppNav: React.FC<Props> = ({
               </span>
             )}
           </div>
-          <span className="text-[10px] font-medium">Чаты</span>
+          <span className="text-[11px] font-medium">Чаты</span>
         </button>
 
         {/* 2. Лента */}
@@ -80,81 +82,95 @@ export const AppNav: React.FC<Props> = ({
           type="button"
           onClick={() => onSelectTab('feed')}
           title="Лента"
-          className={`w-full py-2 rounded-2xl flex flex-col items-center gap-0.5 transition-colors ${
-            isFeedActive
+          className={`w-full py-2 rounded-xl flex flex-col items-center gap-0.5 transition-colors ${
+            isFeedActiveDesktop
               ? 'bg-tg-accent/15 text-tg-accent'
               : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
           }`}
         >
-          <Home className="w-[21px] h-[21px]" strokeWidth={isFeedActive ? 2.3 : 1.8} />
-          <span className="text-[10px] font-medium">Лента</span>
+          <Home className="w-[21px] h-[21px]" strokeWidth={isFeedActiveDesktop ? 2.3 : 1.8} />
+          <span className="text-[11px] font-medium">Лента</span>
         </button>
 
-        {/* 3. + Создать */}
-        <button
-          type="button"
-          onClick={onOpenCreate}
-          aria-label="Создать"
-          title="Создать пост, Qukis, сторис или чат"
-          className="my-1 w-11 h-10 rounded-2xl glass-btn-accent hover:brightness-105 flex items-center justify-center transition-transform active:scale-95"
-        >
-          <Plus className="w-5 h-5 stroke-[2.5]" />
-        </button>
-
-        {/* 4. Qukis */}
+        {/* 3. Qukis */}
         <button
           type="button"
           onClick={() => onSelectTab('clips')}
           title="Qukis"
-          className={`w-full py-2 rounded-2xl flex flex-col items-center gap-0.5 transition-colors ${
+          className={`w-full py-2 rounded-xl flex flex-col items-center gap-0.5 transition-colors ${
             isClips
               ? 'bg-tg-accent/15 text-tg-accent'
               : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
           }`}
         >
           <Clapperboard className="w-[21px] h-[21px]" strokeWidth={isClips ? 2.3 : 1.8} />
-          <span className="text-[10px] font-medium">Qukis</span>
+          <span className="text-[11px] font-medium">Qukis</span>
         </button>
 
-        {/* 5. Профиль */}
+        {/* 4. Обзор */}
         <button
           type="button"
-          onClick={() => onSelectTab('profile')}
-          title="Профиль"
-          className={`w-full py-2 rounded-2xl flex flex-col items-center gap-0.5 transition-colors ${
-            isProfileActive
+          onClick={() => onSelectTab('explore')}
+          title="Обзор и поиск"
+          className={`w-full py-2 rounded-xl flex flex-col items-center gap-0.5 transition-colors ${
+            isExploreActive
               ? 'bg-tg-accent/15 text-tg-accent'
               : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
           }`}
         >
-          <img
-            src={me.avatar_url}
-            alt=""
-            className={`w-[22px] h-[22px] rounded-full object-cover ${
-              isProfileActive ? 'ring-2 ring-tg-accent' : 'opacity-85'
-            }`}
-          />
-          <span className="text-[10px] font-medium">Профиль</span>
+          <Compass className="w-[21px] h-[21px]" strokeWidth={isExploreActive ? 2.3 : 1.8} />
+          <span className="text-[11px] font-medium">Обзор</span>
         </button>
 
-        {/* Bottom anchors: Уведомления & Настройки */}
-        <div className="mt-auto w-full flex flex-col items-center gap-1.5 pt-2 border-t border-black/5 dark:border-white/10">
+        {/* 5. + Создать */}
+        <button
+          type="button"
+          onClick={onOpenCreate}
+          aria-label="Создать"
+          title="Создать пост, Qukis, сторис или чат"
+          className="my-1.5 w-11 h-10 rounded-xl glass-btn-accent hover:brightness-105 flex items-center justify-center transition-transform active:scale-95"
+        >
+          <Plus className="w-5 h-5 stroke-[2.5]" />
+        </button>
+
+        {/* Bottom anchors: События, Профиль & Настройки */}
+        <div className="mt-auto w-full flex flex-col items-center gap-1 pt-2 border-t border-tg-border/70">
           <button
             type="button"
             onClick={onOpenNotifications}
             aria-label="Уведомления"
             title="Уведомления"
-            className="w-full py-2 rounded-2xl flex flex-col items-center gap-0.5 text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors relative"
+            className="w-full py-2 rounded-xl flex flex-col items-center gap-0.5 text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors relative"
           >
             <div className="relative">
               <Bell className="w-[20px] h-[20px]" strokeWidth={1.8} />
               {unreadNotifs > 0 && (
-                <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[9.5px] font-semibold flex items-center justify-center">
+                <span className="absolute -top-1 -right-2 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">
                   {unreadNotifs > 99 ? '99+' : unreadNotifs}
                 </span>
               )}
             </div>
-            <span className="text-[9.5px] font-medium">События</span>
+            <span className="text-[11px] font-medium">События</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => onSelectTab('profile')}
+            title="Профиль"
+            className={`w-full py-2 rounded-xl flex flex-col items-center gap-0.5 transition-colors ${
+              isProfileActive
+                ? 'bg-tg-accent/15 text-tg-accent'
+                : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
+            }`}
+          >
+            <img
+              src={me.avatar_url}
+              alt=""
+              className={`w-[22px] h-[22px] rounded-full object-cover ${
+                isProfileActive ? 'ring-2 ring-tg-accent' : 'opacity-90'
+              }`}
+            />
+            <span className="text-[11px] font-medium">Профиль</span>
           </button>
 
           <button
@@ -162,14 +178,14 @@ export const AppNav: React.FC<Props> = ({
             onClick={() => onSelectTab('settings')}
             aria-label="Настройки"
             title="Настройки"
-            className={`w-full py-2 rounded-2xl flex flex-col items-center gap-0.5 transition-colors ${
+            className={`w-full py-2 rounded-xl flex flex-col items-center gap-0.5 transition-colors ${
               activeTab === 'settings'
                 ? 'bg-tg-accent/15 text-tg-accent'
                 : 'text-tg-muted hover:text-tg-text hover:bg-tg-hover'
             }`}
           >
             <Settings className="w-[20px] h-[20px]" strokeWidth={activeTab === 'settings' ? 2.2 : 1.8} />
-            <span className="text-[9.5px] font-medium">Настройки</span>
+            <span className="text-[11px] font-medium">Настройки</span>
           </button>
         </div>
       </aside>
@@ -181,7 +197,7 @@ export const AppNav: React.FC<Props> = ({
           hideOnMobile ? 'hidden' : 'grid md:hidden'
         } order-last shrink-0 w-full grid-cols-5 items-center min-h-[60px] px-1.5 pt-1 pb-[max(8px,env(safe-area-inset-bottom))] border-t z-30 select-none transition-colors ${
           isClips
-            ? 'bg-[#0B0C10]/95 border-white/10 text-white'
+            ? 'bg-[#0B0D12]/95 border-white/10 text-white'
             : 'glass-bar text-tg-text'
         }`}
       >
@@ -189,7 +205,7 @@ export const AppNav: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onSelectTab('chats')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-2xl transition-colors ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl transition-colors ${
             activeTab === 'chats'
               ? isClips
                 ? 'text-white'
@@ -207,15 +223,15 @@ export const AppNav: React.FC<Props> = ({
               </span>
             )}
           </div>
-          <span className="text-[10px] font-medium">Чаты</span>
+          <span className="text-[11px] font-medium">Чаты</span>
         </button>
 
         {/* 2. Лента */}
         <button
           type="button"
           onClick={() => onSelectTab('feed')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-2xl transition-colors ${
-            isFeedActive
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl transition-colors ${
+            isFeedActiveMobile
               ? isClips
                 ? 'text-white'
                 : 'text-tg-accent'
@@ -224,8 +240,8 @@ export const AppNav: React.FC<Props> = ({
               : 'text-tg-muted hover:text-tg-text'
           }`}
         >
-          <Home className="w-[21px] h-[21px]" strokeWidth={isFeedActive ? 2.3 : 1.8} />
-          <span className="text-[10px] font-medium">Лента</span>
+          <Home className="w-[21px] h-[21px]" strokeWidth={isFeedActiveMobile ? 2.3 : 1.8} />
+          <span className="text-[11px] font-medium">Лента</span>
         </button>
 
         {/* 3. + (Always stays in the center!) */}
@@ -235,13 +251,13 @@ export const AppNav: React.FC<Props> = ({
             onClick={onOpenCreate}
             aria-label="Создать"
             title="Создать"
-            className={`w-12 h-9 rounded-2xl flex items-center justify-center transition-transform active:scale-95 ${
+            className={`w-12 h-9 rounded-xl flex items-center justify-center transition-transform active:scale-95 ${
               isClips
-                ? 'bg-white text-[#0B0B0D] shadow-[inset_0_1px_0_#fff,0_6px_18px_-4px_rgba(255,255,255,0.35)]'
+                ? 'bg-white text-[#0B0D12] shadow-md'
                 : 'glass-btn-accent hover:brightness-105'
             }`}
           >
-            <Plus className={`w-5 h-5 stroke-[2.5] ${isClips ? 'text-[#0B0B0D]' : ''}`} />
+            <Plus className={`w-5 h-5 stroke-[2.5] ${isClips ? 'text-[#0B0D12]' : ''}`} />
           </button>
         </div>
 
@@ -249,21 +265,21 @@ export const AppNav: React.FC<Props> = ({
         <button
           type="button"
           onClick={() => onSelectTab('clips')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-2xl transition-colors ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl transition-colors ${
             isClips
               ? 'text-white'
               : 'text-tg-muted hover:text-tg-text'
           }`}
         >
           <Clapperboard className="w-[21px] h-[21px]" strokeWidth={isClips ? 2.3 : 1.8} />
-          <span className="text-[10px] font-medium">Qukis</span>
+          <span className="text-[11px] font-medium">Qukis</span>
         </button>
 
         {/* 5. Профиль */}
         <button
           type="button"
           onClick={() => onSelectTab('profile')}
-          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-2xl transition-colors ${
+          className={`flex flex-col items-center justify-center gap-0.5 py-1 rounded-xl transition-colors ${
             isProfileActive
               ? isClips
                 ? 'text-white'
@@ -281,12 +297,12 @@ export const AppNav: React.FC<Props> = ({
                 ? isClips
                   ? 'ring-2 ring-white'
                   : 'ring-2 ring-tg-accent'
-                : 'opacity-85'
+                : 'opacity-90'
             }`}
           />
-          <span className="text-[10px] font-medium">Профиль</span>
+          <span className="text-[11px] font-medium">Профиль</span>
         </button>
       </nav>
     </>
   );
-};
+});

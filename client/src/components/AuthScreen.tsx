@@ -8,7 +8,6 @@ import {
   Loader2,
   Mail,
   Phone,
-  ShieldCheck,
   X,
   XCircle,
 } from 'lucide-react';
@@ -22,8 +21,7 @@ interface Props {
 }
 
 type ViewMode = 'login' | 'register' | 'forgot';
-type LoginStep = 'phone' | 'dev_password' | 'email' | 'code' | 'password';
-type RegisterStep = 'phone' | 'email' | 'verify_phone' | 'verify_email' | 'password' | 'profile';
+type RegisterStep = 'phone' | 'email' | 'verify_email' | 'password' | 'profile';
 type ForgotStep = 'identify' | 'code' | 'new_password';
 
 interface OtpMeta {
@@ -60,25 +58,15 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
   const [showPass2, setShowPass2] = useState(false);
 
   // Login state
-  const [loginStep, setLoginStep] = useState<LoginStep>('phone');
   const [loginIdentifier, setLoginIdentifier] = useState('');
-  const [loginPhone, setLoginPhone] = useState('');
-  const [loginEmail, setLoginEmail] = useState('');
-  const [loginChannel, setLoginChannel] = useState<'email' | 'phone'>('email');
-  const [loginOtpMeta, setLoginOtpMeta] = useState<OtpMeta | null>(null);
-  const [loginCode, setLoginCode] = useState('');
-  const [loginProof, setLoginProof] = useState('');
   const [loginPassword, setLoginPassword] = useState('');
 
   // Register state
   const [regStep, setRegStep] = useState<RegisterStep>('phone');
   const [regPhone, setRegPhone] = useState('');
   const [regEmail, setRegEmail] = useState('');
-  const [regPhoneOtp, setRegPhoneOtp] = useState<OtpMeta | null>(null);
   const [regEmailOtp, setRegEmailOtp] = useState<OtpMeta | null>(null);
-  const [regPhoneCode, setRegPhoneCode] = useState('');
   const [regEmailCode, setRegEmailCode] = useState('');
-  const [regPhoneProof, setRegPhoneProof] = useState('');
   const [regEmailProof, setRegEmailProof] = useState('');
   const [regPassword, setRegPassword] = useState('');
   const [regPasswordConfirm, setRegPasswordConfirm] = useState('');
@@ -166,10 +154,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
     setCooldown(0);
     setView(next);
     if (next === 'login') {
-      setLoginStep('phone');
-      setLoginCode('');
       setLoginPassword('');
-      setLoginProof('');
     } else if (next === 'register') {
       setRegStep('phone');
     } else if (next === 'forgot') {
@@ -233,19 +218,6 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
     }
   };
 
-  const handleLoginStart = handleLoginSubmit;
-  const handleDevLogin = handleLoginSubmit;
-  const sendLoginCode = async (_channel: 'email' | 'phone' = 'email') => {};
-  const handleLoginEmailSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-  };
-  const handleLoginVerifyCode = async (e: React.FormEvent) => {
-    e.preventDefault();
-  };
-  const handleLoginComplete = async (e: React.FormEvent) => {
-    e.preventDefault();
-  };
-
   // -------------------- REGISTER HANDLERS --------------------
   const handleRegPhoneSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -265,26 +237,6 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
     } finally {
       setLoading(false);
     }
-  };
-
-  const sendRegPhoneCode = async (targetPhone = regPhone) => {
-    const res = await api<{
-      channel: 'phone';
-      masked_target: string;
-      cooldown: number;
-      dev_mode?: boolean;
-      dev_code?: string;
-    }>('/api/auth/register/send-phone-code', {
-      method: 'POST',
-      json: { phone: targetPhone },
-    });
-    setRegPhoneOtp({
-      channel: 'phone',
-      maskedTarget: res.masked_target,
-      devMode: res.dev_mode,
-      devCode: res.dev_code,
-    });
-    setCooldown(res.cooldown || 30);
   };
 
   const sendRegEmailCode = async (targetEmail = regEmail) => {
@@ -328,10 +280,6 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
     } finally {
       setLoading(false);
     }
-  };
-
-  const handleRegVerifyPhone = async (e: React.FormEvent) => {
-    e.preventDefault();
   };
 
   const handleRegVerifyEmail = async (e: React.FormEvent) => {
@@ -397,19 +345,6 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
       setToken(res.token);
       onToast('Добро пожаловать в Quki!');
       onAuthenticated(res.user);
-    } catch (err: any) {
-      setError(err.message);
-    } finally {
-      setLoading(false);
-    }
-  };
-
-  const handleResendRegPhone = async () => {
-    if (loading || cooldown > 0) return;
-    setError('');
-    setLoading(true);
-    try {
-      await sendRegPhoneCode(regPhone);
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -526,11 +461,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
   const goBack = () => {
     setError('');
     setCooldown(0);
-    if (view === 'login') {
-      if (loginStep === 'dev_password' || loginStep === 'email') setLoginStep('phone');
-      else if (loginStep === 'code') setLoginStep('email');
-      else if (loginStep === 'password') setLoginStep('email');
-    } else if (view === 'register') {
+    if (view === 'register') {
       const idx = REG_STEPS.indexOf(regStep);
       if (idx > 0) setRegStep(REG_STEPS[idx - 1]);
       else switchView('login');
@@ -541,10 +472,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
     }
   };
 
-  const showBack =
-    (view === 'login' && loginStep !== 'phone') ||
-    (view === 'register' && regStep !== 'phone') ||
-    view === 'forgot';
+  const showBack = (view === 'register' && regStep !== 'phone') || view === 'forgot';
 
   const regStepIndex = REG_STEPS.indexOf(regStep);
 
@@ -572,7 +500,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
     error ? (
       <div
         role="alert"
-        className="w-full px-3.5 py-2.5 rounded-xl bg-red-500/12 border border-red-500/25 text-red-500 dark:text-red-400 text-[12.5px] leading-snug"
+        className="w-full px-3.5 py-2.5 rounded-xl bg-rose-500/15 border border-rose-500/25 text-rose-600 dark:text-rose-400 text-[12.5px] leading-snug"
       >
         {error}
       </div>
@@ -608,27 +536,17 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
 
   const title =
     view === 'login'
-      ? loginStep === 'phone'
-        ? 'Вход в Quki'
-        : loginStep === 'dev_password'
-          ? 'Вход разработчика'
-          : loginStep === 'email'
-            ? 'Подтвердите почту'
-            : loginStep === 'code'
-              ? 'Введите код'
-              : 'Введите пароль'
+      ? 'Вход в Quki'
       : view === 'register'
         ? regStep === 'phone'
           ? 'Регистрация'
           : regStep === 'email'
             ? 'Укажите почту'
-            : regStep === 'verify_phone'
-              ? 'Подтвердите телефон'
-              : regStep === 'verify_email'
-                ? 'Подтвердите почту'
-                : regStep === 'password'
-                  ? 'Придумайте пароль'
-                  : 'Ваш профиль'
+            : regStep === 'verify_email'
+              ? 'Подтвердите почту'
+              : regStep === 'password'
+                ? 'Придумайте пароль'
+                : 'Ваш профиль'
         : forgotStep === 'identify'
           ? 'Восстановление доступа'
           : forgotStep === 'code'
@@ -643,13 +561,11 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
           ? 'Шаг 1 · укажите номер телефона (без SMS)'
           : regStep === 'email'
             ? 'Шаг 2 · укажите вашу почту для кода'
-            : regStep === 'verify_phone'
-              ? `Код отправлен на ${regPhoneOtp?.maskedTarget || regPhone}`
-              : regStep === 'verify_email'
-                ? `Шаг 3 · код отправлен на ${regEmailOtp?.maskedTarget || regEmail}`
-                : regStep === 'password'
-                  ? 'Шаг 4 · защитите свой аккаунт'
-                  : 'Шаг 5 · расскажите немного о себе'
+            : regStep === 'verify_email'
+              ? `Шаг 3 · код отправлен на ${regEmailOtp?.maskedTarget || regEmail}`
+              : regStep === 'password'
+                ? 'Шаг 4 · защитите свой аккаунт'
+                : 'Шаг 5 · расскажите немного о себе'
         : forgotStep === 'identify'
           ? 'Введите почту, телефон или @username — код придёт на почту'
           : forgotStep === 'code'
@@ -689,7 +605,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
               <div
                 key={s}
                 className={`h-1 rounded-full transition-all duration-300 ${
-                  idx <= regStepIndex ? 'bg-tg-accent' : 'bg-black/10 dark:bg-white/12'
+                  idx <= regStepIndex ? 'bg-tg-accent' : 'bg-black/10 dark:bg-white/15'
                 }`}
               />
             ))}
@@ -698,7 +614,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
 
         <div className="w-full mt-5">
           {/* ==================== LOGIN ==================== */}
-          {view === 'login' && loginStep === 'phone' && (
+          {view === 'login' && (
             <form onSubmit={handleLoginSubmit} noValidate className="space-y-3">
               <div className="relative">
                 <Phone className="w-4 h-4 text-tg-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
@@ -734,200 +650,6 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
                   onClick={() => setShowPass((v) => !v)}
                   aria-label={showPass ? 'Скрыть пароль' : 'Показать пароль'}
                   className="absolute right-1.5 top-1/2 -translate-y-1/2 w-8 h-8 flex items-center justify-center text-tg-subtle hover:text-tg-text transition"
-                >
-                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              {renderError()}
-              {renderSubmitBtn('Войти')}
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => switchView('forgot')}
-                  className="text-[12.5px] text-tg-muted hover:text-tg-accent transition"
-                >
-                  Забыли пароль?
-                </button>
-              </div>
-            </form>
-          )}
-
-          {view === 'login' && loginStep === 'dev_password' && (
-            <form onSubmit={handleDevLogin} noValidate className="space-y-3">
-              <div className="px-3.5 py-2.5 rounded-xl glass-card flex items-center justify-between gap-2 text-[12.5px]">
-                <span className="flex items-center gap-2 text-tg-text font-medium truncate">
-                  <ShieldCheck className="w-4 h-4 text-tg-accent shrink-0" />
-                  <span className="truncate">{loginEmail}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginStep('phone');
-                    setError('');
-                  }}
-                  className="text-tg-accent hover:underline text-[12px] shrink-0"
-                >
-                  Изменить
-                </button>
-              </div>
-
-              <div className="relative">
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  placeholder="Пароль"
-                  value={loginPassword}
-                  onChange={(e) => {
-                    setLoginPassword(e.target.value);
-                    if (error) setError('');
-                  }}
-                  autoComplete="current-password"
-                  autoFocus
-                  className="w-full h-11 pl-3.5 pr-10 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPass((v) => !v)}
-                  aria-label="Показать пароль"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-tg-subtle hover:text-tg-text transition"
-                >
-                  {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-              {renderError()}
-              {renderSubmitBtn('Войти')}
-            </form>
-          )}
-
-          {view === 'login' && loginStep === 'email' && (
-            <form onSubmit={handleLoginEmailSubmit} noValidate className="space-y-3">
-              <div className="px-3.5 py-2 rounded-xl glass-card flex items-center justify-between gap-2 text-[12.5px]">
-                <span className="flex items-center gap-2 text-tg-text truncate">
-                  <Phone className="w-3.5 h-3.5 text-tg-muted shrink-0" />
-                  <span className="truncate">{loginPhone}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setLoginStep('phone');
-                    setError('');
-                  }}
-                  className="text-tg-accent hover:underline text-[12px] shrink-0"
-                >
-                  Изменить
-                </button>
-              </div>
-
-              <div className="relative">
-                <Mail className="w-4 h-4 text-tg-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                <input
-                  type="email"
-                  placeholder="Почта (name@gmail.com)"
-                  value={loginEmail}
-                  onChange={(e) => {
-                    setLoginEmail(e.target.value);
-                    if (error) setError('');
-                  }}
-                  autoComplete="email"
-                  autoFocus
-                  className="w-full h-11 pl-10 pr-3.5 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
-                />
-              </div>
-
-              <div>
-                <div className="text-[11.5px] text-tg-muted mb-1.5 px-0.5">
-                  Куда отправить код подтверждения
-                </div>
-                <div className="grid grid-cols-2 gap-1 p-1 rounded-xl glass-input">
-                  <button
-                    type="button"
-                    onClick={() => setLoginChannel('email')}
-                    className={`py-1.5 text-[12.5px] font-medium rounded-lg transition ${
-                      loginChannel === 'email'
-                        ? 'glass-btn text-tg-text shadow-sm'
-                        : 'text-tg-muted hover:text-tg-text'
-                    }`}
-                  >
-                    На почту
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setLoginChannel('phone')}
-                    className={`py-1.5 text-[12.5px] font-medium rounded-lg transition ${
-                      loginChannel === 'phone'
-                        ? 'glass-btn text-tg-text shadow-sm'
-                        : 'text-tg-muted hover:text-tg-text'
-                    }`}
-                  >
-                    По SMS
-                  </button>
-                </div>
-              </div>
-
-              {renderError()}
-              {renderSubmitBtn('Получить код')}
-              <div className="text-center pt-1">
-                <button
-                  type="button"
-                  onClick={() => switchView('forgot')}
-                  className="text-[12.5px] text-tg-muted hover:text-tg-accent transition"
-                >
-                  Забыли пароль?
-                </button>
-              </div>
-            </form>
-          )}
-
-          {view === 'login' && loginStep === 'code' && (
-            <form onSubmit={handleLoginVerifyCode} noValidate className="space-y-3">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="000000"
-                value={loginCode}
-                onChange={(e) => {
-                  setLoginCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                  if (error) setError('');
-                }}
-                autoComplete="one-time-code"
-                autoFocus
-                className="w-full h-12 px-4 rounded-xl glass-input text-[20px] font-mono font-semibold text-center tracking-[0.45em] text-tg-text placeholder:text-tg-subtle focus:outline-none"
-              />
-              {renderDevCodeBadge(loginOtpMeta, (c) => {
-                setLoginCode(c);
-                setError('');
-              })}
-              {renderError()}
-              {renderSubmitBtn('Подтвердить', loginCode.length !== 6)}
-              {renderResend(() => sendLoginCode(loginChannel))}
-            </form>
-          )}
-
-          {view === 'login' && loginStep === 'password' && (
-            <form onSubmit={handleLoginComplete} noValidate className="space-y-3">
-              <div className="px-3.5 py-2 rounded-xl glass-card flex items-center gap-2 text-[12.5px] text-emerald-600 dark:text-emerald-400">
-                <CheckCircle2 className="w-4 h-4 shrink-0" />
-                <span className="truncate">Код подтверждён · {loginEmail}</span>
-              </div>
-
-              <div className="relative">
-                <input
-                  type={showPass ? 'text' : 'password'}
-                  placeholder="Пароль"
-                  value={loginPassword}
-                  onChange={(e) => {
-                    setLoginPassword(e.target.value);
-                    if (error) setError('');
-                  }}
-                  autoComplete="current-password"
-                  autoFocus
-                  className="w-full h-11 pl-3.5 pr-10 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPass((v) => !v)}
-                  aria-label="Показать пароль"
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-tg-subtle hover:text-tg-text transition"
                 >
                   {showPass ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
                 </button>
@@ -987,33 +709,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
                 />
               </div>
               {renderError()}
-              {renderSubmitBtn('Получить код на телефон')}
-            </form>
-          )}
-
-          {view === 'register' && regStep === 'verify_phone' && (
-            <form onSubmit={handleRegVerifyPhone} noValidate className="space-y-3">
-              <input
-                type="text"
-                inputMode="numeric"
-                maxLength={6}
-                placeholder="000000"
-                value={regPhoneCode}
-                onChange={(e) => {
-                  setRegPhoneCode(e.target.value.replace(/\D/g, '').slice(0, 6));
-                  if (error) setError('');
-                }}
-                autoComplete="one-time-code"
-                autoFocus
-                className="w-full h-12 px-4 rounded-xl glass-input text-[20px] font-mono font-semibold text-center tracking-[0.45em] text-tg-text placeholder:text-tg-subtle focus:outline-none"
-              />
-              {renderDevCodeBadge(regPhoneOtp, (c) => {
-                setRegPhoneCode(c);
-                setError('');
-              })}
-              {renderError()}
-              {renderSubmitBtn('Подтвердить телефон', regPhoneCode.length !== 6)}
-              {renderResend(handleResendRegPhone)}
+              {renderSubmitBtn('Получить код на почту')}
             </form>
           )}
 
@@ -1344,7 +1040,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
         </div>
 
         {/* Bottom footer link */}
-        <div className="w-full mt-6 pt-4 border-t border-black/8 dark:border-white/10 text-center text-[13px] text-tg-muted">
+        <div className="w-full mt-6 pt-4 border-t border-tg-border text-center text-[13px] text-tg-muted">
           {view === 'login' ? (
             <>
               Нет аккаунта?{' '}

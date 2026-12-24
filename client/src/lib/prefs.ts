@@ -10,8 +10,6 @@ export type VideoQualityKey = 'auto' | 'hd' | 'eco';
 export type TimeFormatKey = '24h' | '12h';
 export type NotifToneKey = 'chime' | 'pop' | 'bell' | 'crystal';
 export type RingtoneKey = 'arpeggio' | 'classic' | 'minimal' | 'pulse';
-export type MediaAutoDownloadKey = 'always' | 'wifi' | 'never';
-export type UploadQualityKey = 'standard' | 'hd';
 
 export interface QukiPrefs {
   themeMode: ThemeMode;
@@ -56,8 +54,6 @@ export interface QukiPrefs {
   echoCancellation: boolean;
   autoGainControl: boolean;
   mirrorSelfVideo: boolean;
-  mediaAutoDownload: MediaAutoDownloadKey;
-  uploadQuality: UploadQualityKey;
   appLockPin: string;
   appLockTimeoutMin: number;
 }
@@ -123,8 +119,6 @@ export const DEFAULT_PREFS: QukiPrefs = {
   echoCancellation: true,
   autoGainControl: true,
   mirrorSelfVideo: true,
-  mediaAutoDownload: 'always',
-  uploadQuality: 'hd',
   appLockPin: '',
   appLockTimeoutMin: 5,
 };
@@ -200,7 +194,7 @@ export function applyPrefsToDom(prefs: QukiPrefs): boolean {
 
   const meta = document.getElementById('meta-theme-color');
   if (meta) {
-    meta.setAttribute('content', isDark ? '#0E1117' : '#F4F6FA');
+    meta.setAttribute('content', isDark ? '#0B0D12' : '#F3F5F9');
   }
   try {
     localStorage.setItem('quki_theme', isDark ? 'dark' : 'light');

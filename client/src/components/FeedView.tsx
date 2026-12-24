@@ -19,6 +19,7 @@ import { formatRelative, ruPlural } from '../lib/format';
 import { RichText } from '../lib/richText';
 import type { Note, Post, StoryGroup, User } from '../types';
 import { StoriesStrip } from './StoriesStrip';
+import { PageHeader, SectionLabel, SegmentedTabs } from './ui';
 
 interface PostCardProps {
   me: User;
@@ -474,6 +475,7 @@ interface FeedProps {
   onFeedModeChange: (m: 'feed' | 'following') => void;
   onOpenNotifications: () => void;
   onOpenCreate: () => void;
+  onCreatePost: () => void;
   onUpdatePost: (post: Post) => void;
   onDeletePost: (postId: number) => void;
   onFollowToggle: (userId: number, following: boolean) => void;
@@ -501,6 +503,7 @@ export const FeedView: React.FC<FeedProps> = ({
   onFeedModeChange,
   onOpenNotifications,
   onOpenCreate,
+  onCreatePost,
   onUpdatePost,
   onDeletePost,
   onFollowToggle,
@@ -529,64 +532,46 @@ export const FeedView: React.FC<FeedProps> = ({
 
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
-      {/* Frosted Liquid Glass Top Bar */}
-      <header className="sticky top-0 z-10 pt-[env(safe-area-inset-top)] px-4 glass-bar border-b">
-        <div className="max-w-[790px] mx-auto h-[56px] flex items-center justify-between gap-2">
-          <div className="inline-flex items-center p-1 rounded-full glass-input gap-1">
-            <button
-              type="button"
-              onClick={() => onFeedModeChange('feed')}
-              className={`px-3 py-1 rounded-full text-[13.5px] font-semibold tracking-tight transition-all ${
-                feedMode === 'feed'
-                  ? 'glass-btn text-tg-text shadow-sm ring-1 ring-black/10 dark:ring-white/15'
-                  : 'text-tg-muted hover:text-tg-text'
-              }`}
-            >
-              Для вас
-            </button>
-            <button
-              type="button"
-              onClick={() => onFeedModeChange('following')}
-              className={`px-3 py-1 rounded-full text-[13.5px] font-semibold tracking-tight transition-all ${
-                feedMode === 'following'
-                  ? 'glass-btn text-tg-text shadow-sm ring-1 ring-black/10 dark:ring-white/15'
-                  : 'text-tg-muted hover:text-tg-text'
-              }`}
-            >
-              Подписки
-            </button>
-          </div>
+      {/* Unified Frosted Top Header */}
+      <PageHeader maxWidthClass="max-w-[820px]">
+        <SegmentedTabs
+          value={feedMode}
+          onChange={onFeedModeChange}
+          options={[
+            { id: 'feed', label: 'Для вас' },
+            { id: 'following', label: 'Подписки' },
+          ]}
+        />
 
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={onOpenExplore}
-              aria-label="Поиск и Обзор"
-              title="Поиск людей и публикаций"
-              className="inline-flex items-center gap-1.5 h-8 px-3 rounded-full glass-btn hover:brightness-105 text-[13px] text-tg-muted hover:text-tg-text transition"
-            >
-              <Search className="w-3.5 h-3.5" />
-              <span className="inline">Поиск</span>
-            </button>
-            <button
-              type="button"
-              onClick={onOpenNotifications}
-              aria-label="Уведомления"
-              title="Уведомления"
-              className="relative w-8 h-8 rounded-full glass-btn hover:brightness-105 flex items-center justify-center text-tg-text transition"
-            >
-              <Bell className="w-4 h-4" />
-              {unreadNotifs > 0 && (
-                <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">
-                  {unreadNotifs > 99 ? '99+' : unreadNotifs}
-                </span>
-              )}
-            </button>
-          </div>
+        <div className="flex items-center gap-2 md:hidden">
+          <button
+            type="button"
+            onClick={onOpenExplore}
+            aria-label="Поиск и Обзор"
+            title="Поиск людей и публикаций"
+            className="inline-flex items-center gap-1.5 h-9 px-3 rounded-xl glass-btn hover:bg-tg-hover text-[13px] text-tg-muted hover:text-tg-text transition"
+          >
+            <Search className="w-4 h-4" />
+            <span className="inline">Поиск</span>
+          </button>
+          <button
+            type="button"
+            onClick={onOpenNotifications}
+            aria-label="Уведомления"
+            title="Уведомления"
+            className="relative w-9 h-9 rounded-xl glass-btn hover:bg-tg-hover flex items-center justify-center text-tg-text transition"
+          >
+            <Bell className="w-4 h-4" />
+            {unreadNotifs > 0 && (
+              <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">
+                {unreadNotifs > 99 ? '99+' : unreadNotifs}
+              </span>
+            )}
+          </button>
         </div>
-      </header>
+      </PageHeader>
 
-      <div className="max-w-[790px] mx-auto sm:px-4 pb-8 flex items-start justify-center gap-6">
+      <div className="max-w-[820px] mx-auto sm:px-4 pb-8 flex items-start justify-center gap-6">
         <div className="w-full max-w-[470px]">
           <StoriesStrip
             me={me}
@@ -669,7 +654,7 @@ export const FeedView: React.FC<FeedProps> = ({
               </div>
               <button
                 type="button"
-                onClick={onOpenCreate}
+                onClick={onCreatePost}
                 className="h-8 px-3 rounded-xl glass-btn-accent text-[12px] font-medium shrink-0"
               >
                 + Пост
@@ -680,9 +665,7 @@ export const FeedView: React.FC<FeedProps> = ({
           {suggested.length > 0 && (
             <div className="glass-card rounded-3xl p-4 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-[12.5px] font-semibold text-tg-muted uppercase tracking-wide">
-                  Рекомендации
-                </span>
+                <SectionLabel>Рекомендации</SectionLabel>
                 <button
                   type="button"
                   onClick={onOpenExplore}

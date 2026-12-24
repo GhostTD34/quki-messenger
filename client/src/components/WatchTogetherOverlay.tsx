@@ -155,7 +155,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
       className="fixed inset-0 z-[65] bg-[#08080A]/94 flex flex-col text-white"
     >
       {/* Top Bar */}
-      <header className="min-h-14 pt-[env(safe-area-inset-top)] px-4 bg-white/[0.04] backdrop-blur-xl border-b border-white/12 flex items-center justify-between shrink-0">
+      <header className="min-h-14 pt-[env(safe-area-inset-top)] px-4 bg-white/[0.04] backdrop-blur-xl border-b border-white/15 flex items-center justify-between shrink-0">
         <div className="flex items-center gap-2.5 min-w-0">
           <div className="w-8 h-8 rounded-full bg-tg-accent/20 text-tg-accent flex items-center justify-center shrink-0">
             <Tv className="w-4 h-4" />
@@ -267,7 +267,7 @@ export const WatchTogetherOverlay: React.FC<Props> = ({
         </div>
 
         {/* Live Mini-Chat Frosted Glass Sidebar */}
-        <aside className="h-[240px] md:h-full md:w-[340px] shrink-0 border-t md:border-t-0 md:border-l border-white/12 bg-white/[0.04] backdrop-blur-xl flex flex-col">
+        <aside className="h-[240px] md:h-full md:w-[340px] shrink-0 border-t md:border-t-0 md:border-l border-white/15 bg-white/[0.04] backdrop-blur-xl flex flex-col">
           {/* Quick Sync Reactions */}
           <div className="px-3 py-2 border-b border-white/10 flex items-center justify-between">
             <span className="text-[12px] text-white/60">Живые реакции:</span>

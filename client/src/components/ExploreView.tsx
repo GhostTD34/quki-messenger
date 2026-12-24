@@ -1,7 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, BadgeCheck, Heart, Layers, MessageCircle, Play, Search, X } from 'lucide-react';
+import { ArrowLeft, BadgeCheck, Heart, Layers, MessageCircle, Play } from 'lucide-react';
 import { api } from '../lib/api';
 import type { Post, User } from '../types';
+import { PageHeader, SearchInput, SectionLabel, SegmentedTabs } from './ui';
 
 interface Props {
   me: User;
@@ -111,66 +112,42 @@ export const ExploreView: React.FC<Props> = ({
 
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
-      <header className="sticky top-0 z-10 min-h-[56px] pt-[env(safe-area-inset-top)] px-4 glass-bar border-b flex items-center">
-        <div className="max-w-[900px] w-full mx-auto h-[56px] flex items-center gap-3">
+      <PageHeader maxWidthClass="max-w-[820px]">
+        <div className="w-full flex items-center gap-2.5">
           <button
             type="button"
             onClick={onBackToFeed}
             aria-label="Назад к ленте"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+            className="md:hidden w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
           >
             <ArrowLeft className="w-5 h-5" />
           </button>
 
-          <div className="flex-1 h-9 rounded-full glass-input flex items-center gap-2 px-3.5">
-            <Search className="w-4 h-4 text-tg-subtle shrink-0" />
-            <input
-              type="text"
-              aria-label="Поиск людей и публикаций"
-              value={query}
-              onChange={(e) => handleSearch(e.target.value)}
-              placeholder="Поиск людей, мест и публикаций..."
-              className="w-full bg-transparent text-[13.5px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
-            />
-            {query && (
-              <button
-                type="button"
-                aria-label="Очистить"
-                onClick={() => handleSearch('')}
-                className="text-tg-subtle hover:text-tg-text"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
-            )}
-          </div>
+          <SearchInput
+            value={query}
+            onChange={handleSearch}
+            placeholder="Поиск людей, мест и публикаций..."
+            ariaLabel="Поиск людей и публикаций"
+            className="flex-1 min-w-0"
+          />
         </div>
-      </header>
+      </PageHeader>
 
-      <div className="max-w-[900px] mx-auto px-3 sm:px-4 pt-4 pb-8 space-y-5">
-        <div className="flex items-center gap-2">
-          {([
+      <div className="max-w-[820px] mx-auto px-3 sm:px-4 pt-4 pb-8 space-y-5">
+        <SegmentedTabs
+          size="sm"
+          value={filterTab}
+          onChange={setFilterTab}
+          options={[
             { id: 'all', label: 'Всё' },
             { id: 'people', label: 'Люди' },
             { id: 'posts', label: 'Публикации' },
-          ] as const).map((t) => (
-            <button
-              key={t.id}
-              type="button"
-              onClick={() => setFilterTab(t.id)}
-              className={`h-8 px-3.5 rounded-full text-[12.5px] font-medium transition ${
-                filterTab === t.id ? 'glass-btn-accent' : 'glass-btn text-tg-muted hover:text-tg-text'
-              }`}
-            >
-              {t.label}
-            </button>
-          ))}
-        </div>
+          ]}
+        />
 
         {(filterTab === 'all' || filterTab === 'people') && people.length > 0 && (
           <div>
-            <h2 className="text-[12px] font-medium uppercase tracking-wider text-tg-muted mb-2.5 px-1">
-              Люди в Quki
-            </h2>
+            <SectionLabel className="mb-2.5 px-1">Люди в Quki</SectionLabel>
             <div className="flex gap-2.5 overflow-x-auto no-scrollbar pb-1">
               {people.map((u) => (
                 <div
@@ -223,9 +200,7 @@ export const ExploreView: React.FC<Props> = ({
 
         {(filterTab === 'all' || filterTab === 'posts') && (
         <div>
-          <h2 className="text-[12px] font-medium uppercase tracking-wider text-tg-muted mb-2.5 px-1">
-            Публикации
-          </h2>
+          <SectionLabel className="mb-2.5 px-1">Публикации</SectionLabel>
           {filteredPosts.length === 0 ? (
             <div className="py-12 text-center text-[13px] text-tg-muted">Ничего не найдено</div>
           ) : (

@@ -228,11 +228,11 @@ export const ClipsView: React.FC<Props> = ({
   };
 
   return (
-    <section className="flex-1 min-h-0 w-full bg-[#070707] relative flex flex-col overflow-hidden text-white">
+    <section className="flex-1 min-h-0 w-full bg-[#0B0D12] relative flex flex-col overflow-hidden text-white">
       {/* Minimal Top Overlay Bar (with safe-area top inset) */}
       <header className="absolute top-0 left-0 right-0 z-20 pt-[env(safe-area-inset-top)] px-4 bg-gradient-to-b from-black/75 to-transparent pointer-events-none">
         <div className="h-14 flex items-center justify-between">
-          <span className="px-3 py-1 rounded-full glass-dark-pill text-[15px] font-semibold tracking-tight pointer-events-auto">
+          <span className="text-[17px] font-bold tracking-tight drop-shadow pointer-events-auto">
             Qukis
           </span>
           <div className="flex items-center gap-2 pointer-events-auto">
@@ -346,11 +346,7 @@ export const ClipsView: React.FC<Props> = ({
                       <img
                         src={clip.media_url}
                         alt={clip.caption || 'Qukis'}
-                        style={{
-                          animationPlayState:
-                            !isPaused && idx === activeIdx ? 'running' : 'paused',
-                        }}
-                        className="w-full h-full object-cover animate-ken-burns"
+                        className="w-full h-full object-cover"
                       />
                     </div>
                   )}

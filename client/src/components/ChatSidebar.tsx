@@ -1,22 +1,20 @@
 import React from 'react';
 import {
   BadgeCheck,
+  Bell,
   Bookmark,
   Check,
   CheckCheck,
   Megaphone,
   MessageCirclePlus,
   Pin,
-  Search,
-  Settings,
   SquarePen,
   Users,
   VolumeX,
-  X,
 } from 'lucide-react';
-import type { Chat, ChatFolder, MainTab, Note, StoryGroup, User } from '../types';
+import type { Chat, ChatFolder, MainTab, User } from '../types';
 import { formatTime, messagePreview } from '../lib/format';
-import { StoriesStrip } from './StoriesStrip';
+import { SearchInput, SegmentedTabs } from './ui';
 
 interface Props {
   me: User;
@@ -28,19 +26,13 @@ interface Props {
   onlineUsers: Set<number>;
   typingByChat: Record<number, Record<number, string>>;
   draftsByChat: Record<number, string>;
-  storyGroups: StoryGroup[];
-  notes: Note[];
+  unreadNotifs: number;
   onSelectChat: (id: number) => void;
-  onOpenSettings: () => void;
+  onOpenNotifications: () => void;
   onOpenSaved: () => void;
   onFolderChange: (f: ChatFolder) => void;
   onSearchChange: (q: string) => void;
   onNewChat: () => void;
-  onCreateStory: () => void;
-  onEditNote: () => void;
-  onInspectNote: (note: Note) => void;
-  onOpenStory: (groupIdx: number) => void;
-  onOpenProfile: (username: string) => void;
 }
 
 const FOLDERS: Array<{ id: ChatFolder; label: string }> = [
@@ -50,7 +42,7 @@ const FOLDERS: Array<{ id: ChatFolder; label: string }> = [
   { id: 'channel', label: 'Каналы' },
 ];
 
-export const ChatSidebar: React.FC<Props> = ({
+export const ChatSidebar = React.memo<Props>(({
   me,
   chats,
   activeChatId,
@@ -60,19 +52,13 @@ export const ChatSidebar: React.FC<Props> = ({
   onlineUsers,
   typingByChat,
   draftsByChat,
-  storyGroups,
-  notes,
+  unreadNotifs,
   onSelectChat,
-  onOpenSettings,
+  onOpenNotifications,
   onOpenSaved,
   onFolderChange,
   onSearchChange,
   onNewChat,
-  onCreateStory,
-  onEditNote,
-  onInspectNote,
-  onOpenStory,
-  onOpenProfile,
 }) => {
   const unreadByFolder = (f: ChatFolder) =>
     chats
@@ -93,47 +79,39 @@ export const ChatSidebar: React.FC<Props> = ({
 
   return (
     <aside className="w-full md:w-[340px] lg:w-[360px] shrink-0 h-full glass-sidebar flex flex-col relative select-none">
-      {/* Clean Telegram Top Bar: Settings gear + Search + Saved Messages + New Chat */}
+      {/* Clean Telegram Top Bar: Search + Mobile Bell + Saved Messages + New Chat */}
       <div className="pt-[env(safe-area-inset-top)] shrink-0">
-        <div className="h-[54px] px-3 flex items-center gap-1.5">
+        <div className="h-[56px] px-3 flex items-center gap-1.5">
+          <SearchInput
+            id="quki-chat-search"
+            value={search}
+            onChange={onSearchChange}
+            placeholder="Поиск чатов"
+            ariaLabel="Поиск чатов"
+            className="flex-1 min-w-0"
+          />
+
           <button
             type="button"
-            onClick={onOpenSettings}
-            aria-label="Настройки"
-            title="Настройки"
-            className="md:hidden w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
+            onClick={onOpenNotifications}
+            aria-label="Уведомления"
+            title="Уведомления"
+            className="md:hidden relative w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors shrink-0"
           >
-            <Settings className="w-[19px] h-[19px]" />
-          </button>
-
-          <div className="flex-1 h-9 rounded-full glass-input flex items-center gap-2 px-3">
-            <Search className="w-4 h-4 text-tg-subtle shrink-0" />
-            <input
-              type="text"
-              aria-label="Поиск чатов"
-              value={search}
-              onChange={(e) => onSearchChange(e.target.value)}
-              placeholder="Поиск чатов"
-              className="w-full bg-transparent text-[13.5px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
-            />
-            {search && (
-              <button
-                type="button"
-                aria-label="Очистить поиск"
-                onClick={() => onSearchChange('')}
-                className="text-tg-subtle hover:text-tg-text"
-              >
-                <X className="w-3.5 h-3.5" />
-              </button>
+            <Bell className="w-[18px] h-[18px]" />
+            {unreadNotifs > 0 && (
+              <span className="absolute top-1 right-1 min-w-[15px] h-[15px] px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">
+                {unreadNotifs > 99 ? '99+' : unreadNotifs}
+              </span>
             )}
-          </div>
+          </button>
 
           <button
             type="button"
             onClick={onOpenSaved}
             aria-label="Избранное"
             title="Избранное (Сохранённые сообщения)"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-accent hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-accent hover:bg-tg-hover transition-colors shrink-0"
           >
             <Bookmark className="w-[18px] h-[18px]" />
           </button>
@@ -143,55 +121,26 @@ export const ChatSidebar: React.FC<Props> = ({
             onClick={onNewChat}
             aria-label="Новый чат"
             title="Новый чат / Группа / Канал"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 transition-colors shrink-0"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors shrink-0"
           >
             <SquarePen className="w-[18px] h-[18px]" />
           </button>
         </div>
       </div>
 
-      {/* Compact Telegram-style Stories & Notes Strip */}
-      <StoriesStrip
-        me={me}
-        storyGroups={storyGroups}
-        notes={notes}
-        variant="sidebar"
-        onOpenStory={onOpenStory}
-        onCreateStory={onCreateStory}
-        onEditNote={onEditNote}
-        onInspectNote={onInspectNote}
-        onOpenProfile={onOpenProfile}
-      />
-
-      {/* Liquid Glass Folder Pills with Unread Counters */}
-      <div className="flex items-center gap-1 px-2.5 py-1.5 border-b border-black/5 dark:border-white/10 shrink-0">
-        {FOLDERS.map((f) => {
-          const active = folder === f.id;
-          const cnt = f.id === 'all' ? 0 : unreadByFolder(f.id);
-          return (
-            <button
-              key={f.id}
-              type="button"
-              onClick={() => onFolderChange(f.id)}
-              className={`flex-1 py-1.5 rounded-lg text-[12.5px] font-medium relative transition-all flex items-center justify-center gap-1 ${
-                active
-                  ? 'glass-btn text-tg-accent shadow-sm'
-                  : 'text-tg-muted hover:text-tg-text hover:bg-black/[0.03] dark:hover:bg-white/[0.04]'
-              }`}
-            >
-              <span>{f.label}</span>
-              {cnt > 0 && (
-                <span
-                  className={`min-w-[16px] h-[16px] px-1 rounded-full text-[10px] font-semibold flex items-center justify-center ${
-                    active ? 'bg-tg-accent text-white' : 'bg-tg-surface text-tg-muted'
-                  }`}
-                >
-                  {cnt}
-                </span>
-              )}
-            </button>
-          );
-        })}
+      {/* Unified Folder Segmented Tabs */}
+      <div className="px-2.5 pb-2 border-b border-tg-border/60 shrink-0">
+        <SegmentedTabs
+          size="sm"
+          fullWidth
+          value={folder}
+          onChange={onFolderChange}
+          options={FOLDERS.map((f) => ({
+            id: f.id,
+            label: f.label,
+            badge: f.id === 'all' ? 0 : unreadByFolder(f.id),
+          }))}
+        />
       </div>
 
       {/* Dense Telegram Chat List */}
@@ -251,8 +200,8 @@ export const ChatSidebar: React.FC<Props> = ({
                     <div
                       className={`w-[48px] h-[48px] rounded-full flex items-center justify-center font-semibold text-[16px] ${
                         chat.type === 'channel'
-                          ? 'bg-[#2B5278] text-white'
-                          : 'bg-[#3A4D3F] text-white'
+                          ? 'bg-tg-accent/90 text-white'
+                          : 'bg-emerald-600/90 text-white'
                       }`}
                     >
                       {chat.type === 'channel' ? (
@@ -265,7 +214,7 @@ export const ChatSidebar: React.FC<Props> = ({
                   {isOnline && (
                     <span
                       className={`absolute bottom-0 right-0 w-3 h-3 rounded-full bg-emerald-500 border-2 ${
-                        isSelected ? 'border-tg-activeRow' : 'border-tg-sidebar'
+                        isSelected ? 'border-tg-accent' : 'border-tg-sidebar'
                       }`}
                     />
                   )}
@@ -381,4 +330,4 @@ export const ChatSidebar: React.FC<Props> = ({
       </div>
     </aside>
   );
-};
+});

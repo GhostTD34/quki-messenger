@@ -8,15 +8,15 @@
   --tg-accent-hover: 39 128 219;
   --chat-font-size: 15px;
   --chat-bubble-radius: 16px;
-  --tg-bg: 234 240 248;
-  --tg-feed-bg: 238 243 250;
+  --tg-bg: 243 245 249;
+  --tg-feed-bg: 243 245 249;
   --tg-sidebar: 255 255 255;
-  --tg-surface: 244 247 252;
+  --tg-surface: 245 247 250;
   --tg-hover: rgba(15, 23, 42, 0.045);
-  --tg-border: 214 222 234;
-  --tg-text: 17 17 17;
-  --tg-muted: 86 94 108;
-  --tg-subtle: 100 110 126;
+  --tg-border: 226 232 240;
+  --tg-text: 15 23 42;
+  --tg-muted: 82 93 110;
+  --tg-subtle: 100 112 130;
   --tg-active-row: 51 144 236;
   --tg-bubble-out: 224 249 214;
   --tg-bubble-out-text: #111111;
@@ -29,33 +29,33 @@
   --tg-rx-bg: rgba(15, 23, 42, 0.06);
   --tg-rx-out-bg: rgba(52, 168, 83, 0.16);
 
-  /* Light Liquid Glass tokens */
-  --glass-bar-bg: rgba(255, 255, 255, 0.66);
-  --glass-sidebar-bg: rgba(255, 255, 255, 0.62);
-  --glass-dock-bg: rgba(255, 255, 255, 0.74);
-  --glass-modal-bg: rgba(255, 255, 255, 0.88);
-  --glass-popover-bg: rgba(255, 255, 255, 0.92);
-  --glass-card-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.78), rgba(255, 255, 255, 0.56));
-  --glass-input-bg: rgba(255, 255, 255, 0.62);
-  --glass-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.82), rgba(255, 255, 255, 0.58));
-  --glass-border: rgba(15, 23, 42, 0.11);
+  /* Light Matte + 1-Layer Glass tokens */
+  --glass-bar-bg: rgba(255, 255, 255, 0.82);
+  --glass-sidebar-bg: #FFFFFF;
+  --glass-dock-bg: rgba(255, 255, 255, 0.88);
+  --glass-modal-bg: rgba(255, 255, 255, 0.94);
+  --glass-popover-bg: rgba(255, 255, 255, 0.96);
+  --glass-card-bg: #FFFFFF;
+  --glass-input-bg: #F3F5F9;
+  --glass-btn-bg: #FFFFFF;
+  --glass-border: rgba(15, 23, 42, 0.10);
   --glass-stroke: rgba(15, 23, 42, 0.08);
-  --glass-highlight: rgba(255, 255, 255, 0.92);
-  --glass-shadow: 0 10px 30px -10px rgba(15, 23, 42, 0.12);
-  --glass-card-shadow: 0 6px 20px -8px rgba(15, 23, 42, 0.10);
+  --glass-highlight: rgba(255, 255, 255, 0.65);
+  --glass-shadow: 0 10px 28px -10px rgba(15, 23, 42, 0.10);
+  --glass-card-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
 }
 
 html.dark {
   color-scheme: dark;
-  --tg-bg: 8 10 16;
-  --tg-feed-bg: 8 10 16;
-  --tg-sidebar: 20 23 32;
-  --tg-surface: 30 34 46;
-  --tg-hover: rgba(255, 255, 255, 0.065);
-  --tg-border: 42 48 64;
-  --tg-text: 245 247 250;
-  --tg-muted: 150 156 172;
-  --tg-subtle: 108 114 130;
+  --tg-bg: 11 13 18;
+  --tg-feed-bg: 11 13 18;
+  --tg-sidebar: 17 20 27;
+  --tg-surface: 24 28 38;
+  --tg-hover: rgba(255, 255, 255, 0.06);
+  --tg-border: 36 42 56;
+  --tg-text: 241 245 249;
+  --tg-muted: 152 162 179;
+  --tg-subtle: 124 134 152;
   --tg-active-row: 43 82 120;
   --tg-bubble-out: 43 82 120;
   --tg-bubble-out-text: #FFFFFF;
@@ -68,20 +68,20 @@ html.dark {
   --tg-rx-bg: rgba(255, 255, 255, 0.09);
   --tg-rx-out-bg: rgba(0, 0, 0, 0.24);
 
-  /* Dark Liquid Glass tokens */
-  --glass-bar-bg: rgba(18, 21, 30, 0.62);
-  --glass-sidebar-bg: rgba(16, 19, 27, 0.64);
-  --glass-dock-bg: rgba(22, 25, 36, 0.68);
-  --glass-modal-bg: rgba(20, 23, 33, 0.86);
-  --glass-popover-bg: rgba(24, 28, 40, 0.90);
-  --glass-card-bg: linear-gradient(145deg, rgba(255, 255, 255, 0.085), rgba(255, 255, 255, 0.035));
-  --glass-input-bg: rgba(255, 255, 255, 0.065);
-  --glass-btn-bg: linear-gradient(180deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.05));
-  --glass-border: rgba(255, 255, 255, 0.13);
-  --glass-stroke: rgba(255, 255, 255, 0.11);
-  --glass-highlight: rgba(255, 255, 255, 0.22);
+  /* Dark Matte + 1-Layer Glass tokens */
+  --glass-bar-bg: rgba(17, 20, 27, 0.80);
+  --glass-sidebar-bg: #11141B;
+  --glass-dock-bg: rgba(20, 24, 33, 0.86);
+  --glass-modal-bg: rgba(20, 24, 33, 0.94);
+  --glass-popover-bg: rgba(24, 28, 38, 0.96);
+  --glass-card-bg: #151922;
+  --glass-input-bg: #1A1F2B;
+  --glass-btn-bg: #1C212E;
+  --glass-border: rgba(255, 255, 255, 0.10);
+  --glass-stroke: rgba(255, 255, 255, 0.075);
+  --glass-highlight: rgba(255, 255, 255, 0.08);
   --glass-shadow: 0 14px 36px -10px rgba(0, 0, 0, 0.55);
-  --glass-card-shadow: 0 6px 20px -8px rgba(0, 0, 0, 0.28);
+  --glass-card-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
 html,
@@ -117,21 +117,15 @@ body,
 
 /* ==================== LIQUID GLASS SYSTEM ==================== */
 
-/* Static ambient depth canvas so frosted glass refracts real color underneath with 0% scroll cost */
+/* Clean matte backdrop with subtle accent-driven top glow (adapts to user accent) */
 .quki-ambient {
   background-color: rgb(var(--tg-bg));
-  background-image:
-    radial-gradient(circle at 12% 10%, rgba(51, 144, 236, 0.22), transparent 44%),
-    radial-gradient(circle at 88% 86%, rgba(124, 58, 237, 0.18), transparent 46%),
-    radial-gradient(circle at 52% 0%, rgba(34, 211, 238, 0.12), transparent 42%);
+  background-image: radial-gradient(circle at 50% 0%, rgb(var(--tg-accent) / 0.045), transparent 55%);
 }
 
 html.dark .quki-ambient {
   background-color: rgb(var(--tg-bg));
-  background-image:
-    radial-gradient(circle at 14% 12%, rgba(51, 144, 236, 0.20), transparent 45%),
-    radial-gradient(circle at 86% 88%, rgba(109, 40, 217, 0.18), transparent 48%),
-    radial-gradient(circle at 50% -5%, rgba(14, 165, 233, 0.14), transparent 42%);
+  background-image: radial-gradient(circle at 50% 0%, rgb(var(--tg-accent) / 0.045), transparent 55%);
 }
 
 /* Chat wallpapers & font scale */
@@ -143,9 +137,7 @@ html.font-lg { --chat-font-size: 16.5px; }
 .tg-wallpaper,
 .wp-ambient {
   background-color: transparent;
-  background-image:
-    radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.16), transparent 48%),
-    radial-gradient(circle at 18% 85%, rgba(124, 58, 237, 0.12), transparent 50%);
+  background-image: radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.08), transparent 52%);
 }
 .wp-clean {
   background-color: transparent;
@@ -154,37 +146,35 @@ html.font-lg { --chat-font-size: 16.5px; }
 .wp-aurora {
   background-color: transparent;
   background-image:
-    radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.18), transparent 46%),
-    radial-gradient(circle at 85% 30%, rgb(var(--tg-accent) / 0.18), transparent 48%),
-    radial-gradient(circle at 50% 90%, rgba(236, 72, 153, 0.12), transparent 48%);
+    radial-gradient(circle at 20% 20%, rgba(16, 185, 129, 0.14), transparent 46%),
+    radial-gradient(circle at 85% 30%, rgb(var(--tg-accent) / 0.14), transparent 48%),
+    radial-gradient(circle at 50% 90%, rgba(236, 72, 153, 0.10), transparent 48%);
 }
 .wp-dots {
   background-color: transparent;
   background-image:
     radial-gradient(rgba(255, 255, 255, 0.06) 1.2px, transparent 1.2px),
-    radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.12), transparent 48%);
+    radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.08), transparent 48%);
   background-size: 20px 20px, 100% 100%;
 }
 html:not(.dark) .wp-dots {
   background-image:
     radial-gradient(rgba(15, 23, 42, 0.075) 1.2px, transparent 1.2px),
-    radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.11), transparent 48%);
+    radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.08), transparent 48%);
   background-size: 20px 20px, 100% 100%;
 }
 @media (min-width: 768px) {
   .wp-ambient {
     background-image:
       radial-gradient(rgba(255, 255, 255, 0.036) 1px, transparent 1px),
-      radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.16), transparent 48%),
-      radial-gradient(circle at 18% 85%, rgba(124, 58, 237, 0.12), transparent 50%);
-    background-size: 22px 22px, 100% 100%, 100% 100%;
+      radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.08), transparent 52%);
+    background-size: 22px 22px, 100% 100%;
   }
   html:not(.dark) .wp-ambient {
     background-image:
       radial-gradient(rgba(15, 23, 42, 0.045) 1px, transparent 1px),
-      radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.14), transparent 48%),
-      radial-gradient(circle at 18% 85%, rgba(124, 58, 237, 0.10), transparent 50%);
-    background-size: 22px 22px, 100% 100%, 100% 100%;
+      radial-gradient(circle at 80% 15%, rgb(var(--tg-accent) / 0.08), transparent 52%);
+    background-size: 22px 22px, 100% 100%;
   }
 }
 
@@ -215,140 +205,130 @@ html.glass-eco .glass-dark-pill {
   background-color: rgba(16, 18, 26, 0.92) !important;
 }
 
-/* Real frosted backdrop-filter ONLY on fixed/sticky chrome & floating overlays (3-5 layers max) */
+/* 1-Layer frosted backdrop-filter ONLY on sticky bars & floating overlays */
 @layer components {
 .glass-sidebar {
   background: var(--glass-sidebar-bg);
-  backdrop-filter: blur(18px) saturate(175%);
-  -webkit-backdrop-filter: blur(18px) saturate(175%);
   border-right: 1px solid var(--glass-stroke);
-  box-shadow: inset -1px 0 0 var(--glass-highlight);
 }
 
 .glass-bar {
   background: var(--glass-bar-bg);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
   border-color: var(--glass-stroke);
-  box-shadow: inset 0 1px 0 var(--glass-highlight);
 }
 
 .glass-dock {
   background: var(--glass-dock-bg);
-  backdrop-filter: blur(20px) saturate(190%);
-  -webkit-backdrop-filter: blur(20px) saturate(190%);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
 }
 
 .glass-modal {
   background: var(--glass-modal-bg);
-  backdrop-filter: blur(24px) saturate(185%);
-  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  backdrop-filter: blur(20px) saturate(150%);
+  -webkit-backdrop-filter: blur(20px) saturate(150%);
   border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), 0 24px 60px -12px rgba(0, 0, 0, 0.45);
+  box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.45);
 }
 
 .glass-popover,
 .glass-pill {
   background: var(--glass-popover-bg);
-  backdrop-filter: blur(18px) saturate(180%);
-  -webkit-backdrop-filter: blur(18px) saturate(180%);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
   border: 1px solid var(--glass-border);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-shadow);
+  box-shadow: var(--glass-shadow);
 }
 
 .glass-dark-pill {
-  background: rgba(16, 18, 26, 0.52);
-  backdrop-filter: blur(16px) saturate(180%);
-  -webkit-backdrop-filter: blur(16px) saturate(180%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 10px 28px -8px rgba(0, 0, 0, 0.5);
+  background: rgba(16, 18, 26, 0.62);
+  backdrop-filter: blur(14px) saturate(145%);
+  -webkit-backdrop-filter: blur(14px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 8px 24px -8px rgba(0, 0, 0, 0.5);
 }
 
 /* Zero-blur dark pill for scrolling containers & multi-item media rails (60fps!) */
 .glass-dark-pill-flat {
-  background: linear-gradient(145deg, rgba(22, 24, 34, 0.78), rgba(14, 16, 24, 0.72));
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 8px 20px -6px rgba(0, 0, 0, 0.45);
+  background: rgba(16, 18, 26, 0.72);
+  border: 1px solid rgba(255, 255, 255, 0.12);
 }
 
-/* Zero-blur specular glass for scrolling cards & chat bubbles (60fps on iPhone & Android!) */
+/* Crisp matte surfaces for cards, buttons, inputs (no glass-on-glass glare) */
 .glass-card {
   background: var(--glass-card-bg);
   border: 1px solid var(--glass-stroke);
-  box-shadow: inset 0 1px 0 var(--glass-highlight), var(--glass-card-shadow);
+  box-shadow: var(--glass-card-shadow);
 }
 
 .glass-bubble-out {
-  background: linear-gradient(145deg, rgb(var(--tg-bubble-out) / 0.90), rgb(var(--tg-bubble-out) / 0.72));
-  border: 1px solid rgba(255, 255, 255, 0.68);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.85), 0 4px 14px -4px rgba(15, 23, 42, 0.08);
+  background: rgb(var(--tg-bubble-out));
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
 }
 
 html.dark .glass-bubble-out {
-  background: linear-gradient(145deg, rgb(var(--tg-bubble-out) / 0.88), rgb(var(--tg-bubble-out) / 0.70));
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 4px 14px -4px rgba(0, 0, 0, 0.26);
+  background: rgb(var(--tg-bubble-out));
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
 }
 
 .glass-bubble-in {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.88), rgba(255, 255, 255, 0.68));
-  border: 1px solid rgba(15, 23, 42, 0.07);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.95), 0 4px 14px -4px rgba(15, 23, 42, 0.07);
+  background: rgb(var(--tg-bubble-in));
+  border: 1px solid rgba(15, 23, 42, 0.06);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.05);
 }
 
 html.dark .glass-bubble-in {
-  background: linear-gradient(145deg, rgba(255, 255, 255, 0.11), rgba(255, 255, 255, 0.05));
-  border: 1px solid rgba(255, 255, 255, 0.11);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 4px 14px -4px rgba(0, 0, 0, 0.28);
+  background: rgb(var(--tg-bubble-in));
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.22);
 }
 
 .glass-input {
   background: var(--glass-input-bg);
   border: 1px solid var(--glass-stroke);
-  box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.06), inset 0 -1px 0 var(--glass-highlight);
-  transition: border-color 0.18s ease, box-shadow 0.18s ease;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease;
 }
 
 .glass-input:focus,
 .glass-input:focus-within {
   border-color: rgb(var(--tg-accent) / 0.65);
-  box-shadow:
-    inset 0 1px 2px rgba(0, 0, 0, 0.06),
-    inset 0 -1px 0 var(--glass-highlight),
-    0 0 0 3px rgb(var(--tg-accent) / 0.16);
+  box-shadow: 0 0 0 3px rgb(var(--tg-accent) / 0.15);
 }
 
 .glass-btn {
   background: var(--glass-btn-bg);
   border: 1px solid var(--glass-stroke);
-  box-shadow: inset 0 1px 0 var(--glass-highlight);
 }
 
 .glass-btn-accent {
-  background: linear-gradient(180deg, rgb(var(--tg-accent) / 0.92) 0%, rgb(var(--tg-accent-hover)) 100%);
-  border: 1px solid rgba(255, 255, 255, 0.28);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.38), 0 6px 18px -4px rgb(var(--tg-accent) / 0.45);
+  background: rgb(var(--tg-accent));
+  border: 1px solid transparent;
+  box-shadow: 0 2px 10px -2px rgb(var(--tg-accent) / 0.40);
   color: #FFFFFF;
 }
 
 .glass-row-active {
-  background: linear-gradient(135deg, rgb(var(--tg-accent) / 0.88), rgb(var(--tg-accent-hover) / 0.78));
-  border: 1px solid rgba(255, 255, 255, 0.26);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.32), 0 8px 20px -6px rgb(var(--tg-accent) / 0.42);
+  background: rgb(var(--tg-accent));
+  border: 1px solid transparent;
+  box-shadow: 0 2px 10px -3px rgb(var(--tg-accent) / 0.35);
 }
 
 /* Calm grouped inset container for Settings (restrained native messenger craft) */
 .settings-group {
-  background: rgba(255, 255, 255, 0.80);
-  border: 1px solid rgba(15, 23, 42, 0.08);
-  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  background: rgb(var(--tg-sidebar));
+  border: 1px solid var(--glass-stroke);
+  box-shadow: var(--glass-card-shadow);
 }
 html.dark .settings-group {
-  background: rgba(255, 255, 255, 0.045);
-  border: 1px solid rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.05);
+  background: rgb(var(--tg-sidebar));
+  border: 1px solid var(--glass-stroke);
+  box-shadow: var(--glass-card-shadow);
 }
 html.glass-eco .settings-group {
   background: rgb(var(--tg-sidebar));
@@ -454,12 +434,14 @@ html:not(.dark) .chat-theme-sunset {
   }
 }
 
-/* Prevent iOS Safari auto-zoom on form focus */
-@media (max-width: 639px) {
-  input,
-  textarea,
-  select {
-    font-size: 16px;
+/* Prevent iOS Safari auto-zoom on form focus without overriding explicit Tailwind utilities */
+@layer base {
+  @media (max-width: 639px) {
+    input,
+    textarea,
+    select {
+      font-size: 16px;
+    }
   }
 }
 
@@ -481,14 +463,17 @@ a:focus-visible,
     0 0 0 2px rgb(var(--tg-accent) / 0.18);
 }
 
-/* Clean solid surface mode (no purple/blue ambient blobs — pure Telegram/macOS look) */
+/* Clean solid surface mode (zero blur anywhere — pure matte Telegram/Linear look) */
 html.surface-clean .quki-ambient {
   background-image: none !important;
   background-color: rgb(var(--tg-bg)) !important;
 }
 html.surface-clean .glass-sidebar,
 html.surface-clean .glass-bar,
-html.surface-clean .glass-dock {
+html.surface-clean .glass-dock,
+html.surface-clean .glass-modal,
+html.surface-clean .glass-popover,
+html.surface-clean .glass-pill {
   backdrop-filter: none !important;
   -webkit-backdrop-filter: none !important;
   background: rgb(var(--tg-sidebar)) !important;

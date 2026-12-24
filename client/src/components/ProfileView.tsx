@@ -3,6 +3,7 @@ import {
   ArrowLeft,
   BadgeCheck,
   Ban,
+  Bell,
   Bookmark,
   Grid,
   Heart,
@@ -19,13 +20,16 @@ import { api } from '../lib/api';
 import { formatRelative, ruPlural } from '../lib/format';
 import { RichText } from '../lib/richText';
 import type { LinkedChannel, Post, StoryGroup, User } from '../types';
+import { PageHeader, SegmentedTabs } from './ui';
 
 interface Props {
   username: string;
   initialTab?: 'posts' | 'channel' | 'saved';
   globalPosts: Post[];
   storyGroups: StoryGroup[];
+  unreadNotifs: number;
   onBack: () => void;
+  onOpenNotifications: () => void;
   onOpenSettings: () => void;
   onOpenStory: (groupIdx: number) => void;
   onOpenFollowers: (username: string) => void;
@@ -43,7 +47,9 @@ export const ProfileView: React.FC<Props> = ({
   initialTab = 'posts',
   globalPosts,
   storyGroups,
+  unreadNotifs,
   onBack,
+  onOpenNotifications,
   onOpenSettings,
   onOpenStory,
   onOpenFollowers,
@@ -216,38 +222,53 @@ export const ProfileView: React.FC<Props> = ({
 
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
-      {/* Liquid Glass Top Bar */}
-      <header className="sticky top-0 z-10 min-h-[52px] pt-[env(safe-area-inset-top)] px-4 glass-bar border-b flex items-center">
-        <div className="max-w-[780px] w-full mx-auto h-[52px] flex items-center justify-between relative">
-          <div className="flex items-center gap-2 min-w-0">
-            {!profile.is_me && (
+      {/* Unified Frosted Top Bar */}
+      <PageHeader maxWidthClass="max-w-[820px]">
+        <div className="flex items-center gap-2 min-w-0">
+          {!profile.is_me && (
+            <button
+              type="button"
+              onClick={onBack}
+              aria-label="Назад"
+              className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
+            >
+              <ArrowLeft className="w-5 h-5" />
+            </button>
+          )}
+          <div className="flex items-center gap-1.5 font-semibold text-[16px] text-tg-text truncate">
+            <span className="truncate">@{profile.username}</span>
+            {profile.is_verified && <BadgeCheck className="w-4 h-4 text-tg-accent shrink-0" />}
+          </div>
+        </div>
+
+        <div className="flex items-center gap-1.5">
+          {profile.is_me ? (
+            <>
               <button
                 type="button"
-                onClick={onBack}
-                aria-label="Назад"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-black/5 dark:hover:bg-white/10 shrink-0"
+                onClick={onOpenNotifications}
+                aria-label="Уведомления"
+                title="Уведомления"
+                className="md:hidden relative w-9 h-9 rounded-xl glass-btn flex items-center justify-center text-tg-text hover:bg-tg-hover"
               >
-                <ArrowLeft className="w-5 h-5" />
+                <Bell className="w-4 h-4" />
+                {unreadNotifs > 0 && (
+                  <span className="absolute -top-1 -right-1 min-w-[16px] h-4 px-1 rounded-full bg-rose-500 text-white text-[10px] font-semibold flex items-center justify-center">
+                    {unreadNotifs > 99 ? '99+' : unreadNotifs}
+                  </span>
+                )}
               </button>
-            )}
-            <div className="flex items-center gap-1.5 font-semibold text-[16px] text-tg-text truncate">
-              <span className="truncate">@{profile.username}</span>
-              {profile.is_verified && <BadgeCheck className="w-4 h-4 text-tg-accent shrink-0" />}
-            </div>
-          </div>
-
-          <div className="flex items-center gap-1.5">
-            {profile.is_me ? (
               <button
                 type="button"
                 onClick={onOpenSettings}
                 aria-label="Настройки"
                 title="Настройки"
-                className="w-9 h-9 rounded-full glass-btn flex items-center justify-center text-tg-text hover:brightness-105"
+                className="md:hidden w-9 h-9 rounded-xl glass-btn flex items-center justify-center text-tg-text hover:bg-tg-hover"
               >
                 <Settings className="w-4 h-4" />
               </button>
-            ) : (
+            </>
+          ) : (
               <button
                 type="button"
                 onClick={async () => {
@@ -279,10 +300,9 @@ export const ProfileView: React.FC<Props> = ({
               </button>
             )}
           </div>
-        </div>
-      </header>
+      </PageHeader>
 
-      <div className="max-w-[780px] mx-auto sm:px-5 pt-4 sm:pt-6 pb-8">
+      <div className="max-w-[820px] mx-auto sm:px-5 pt-4 sm:pt-6 pb-8">
         {/* Liquid Glass Profile Header Card */}
         <div className="glass-card rounded-2xl p-4 sm:p-6 mx-3 sm:mx-0 mb-4">
           <div className="flex items-center gap-5 sm:gap-11">
@@ -472,47 +492,22 @@ export const ProfileView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Hairline Top-Indicator Tabs: Публикации · Канал · Сохранённое */}
-        <div className="border-t border-black/5 dark:border-white/10 flex items-center justify-center gap-4 sm:gap-10 px-2 overflow-x-auto no-scrollbar mb-2">
-          <button
-            type="button"
-            onClick={() => setTab('posts')}
-            className={`py-3 text-[11.5px] font-semibold tracking-widest uppercase flex items-center gap-1.5 border-t -mt-px transition-colors ${
-              tab === 'posts'
-                ? 'border-tg-text text-tg-text'
-                : 'border-transparent text-tg-muted hover:text-tg-text'
-            }`}
-          >
-            <Grid className="w-3.5 h-3.5" /> Публикации
-          </button>
-
-          {linked_channel && (
-            <button
-              type="button"
-              onClick={() => setTab('channel')}
-              className={`py-3 text-[11.5px] font-semibold tracking-widest uppercase flex items-center gap-1.5 border-t -mt-px transition-colors ${
-                tab === 'channel'
-                  ? 'border-tg-text text-tg-text'
-                  : 'border-transparent text-tg-muted hover:text-tg-text'
-              }`}
-            >
-              <Megaphone className="w-3.5 h-3.5" /> Канал
-            </button>
-          )}
-
-          {profile.is_me && (
-            <button
-              type="button"
-              onClick={() => setTab('saved')}
-              className={`py-3 text-[11.5px] font-semibold tracking-widest uppercase flex items-center gap-1.5 border-t -mt-px transition-colors ${
-                tab === 'saved'
-                  ? 'border-tg-text text-tg-text'
-                  : 'border-transparent text-tg-muted hover:text-tg-text'
-              }`}
-            >
-              <Bookmark className="w-3.5 h-3.5" /> Сохранённое
-            </button>
-          )}
+        {/* Unified Segmented Tabs: Публикации · Канал · Сохранённое */}
+        <div className="border-t border-tg-border/60 px-3 sm:px-0 py-3">
+          <SegmentedTabs
+            fullWidth={Boolean(linked_channel && profile.is_me)}
+            value={tab}
+            onChange={setTab}
+            options={[
+              { id: 'posts', label: 'Публикации', icon: <Grid className="w-3.5 h-3.5" /> },
+              ...(linked_channel
+                ? [{ id: 'channel' as const, label: 'Канал', icon: <Megaphone className="w-3.5 h-3.5" /> }]
+                : []),
+              ...(profile.is_me
+                ? [{ id: 'saved' as const, label: 'Сохранённое', icon: <Bookmark className="w-3.5 h-3.5" /> }]
+                : []),
+            ]}
+          />
         </div>
 
         {/* Channel Tab (Channel-to-Profile Sync!) */}
@@ -520,7 +515,7 @@ export const ProfileView: React.FC<Props> = ({
           <div className="px-3 sm:px-0 pt-2 pb-8 space-y-4">
             <div className="p-4 rounded-2xl glass-card flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-3 min-w-0">
-                <div className="w-11 h-11 rounded-full bg-[#2B5278] text-white flex items-center justify-center shrink-0">
+                <div className="w-11 h-11 rounded-full bg-tg-accent/90 text-white flex items-center justify-center shrink-0">
                   <Megaphone className="w-5 h-5" />
                 </div>
                 <div className="min-w-0">

@@ -12,6 +12,7 @@ import {
   type AccentKey,
   type QukiPrefs,
 } from './lib/prefs';
+import { parseRoute, syncBrowserUrl, type AppRoute } from './lib/router';
 import type {
   Chat,
   ChatFolder,
@@ -57,20 +58,36 @@ export default function App() {
   const [user, setUser] = useState<User | null>(null);
   const [booting, setBooting] = useState(true);
 
+  const initialRouteRef = useRef<AppRoute>(
+    typeof window !== 'undefined'
+      ? parseRoute(window.location.pathname, window.location.search)
+      : { tab: 'chats', chatId: null }
+  );
+  const isPoppingRef = useRef(false);
+  const hasSyncedUrlRef = useRef(false);
+
   const [prefs, setPrefs] = useState<QukiPrefs>(() => getPrefs());
   const [dark, setDark] = useState<boolean>(() => applyPrefsToDom(getPrefs()));
-  const [activeTab, setActiveTab] = useState<MainTab>('chats');
+  const [activeTab, setActiveTab] = useState<MainTab>(initialRouteRef.current.tab);
   const [prevTab, setPrevTab] = useState<MainTab>('feed');
   const [feedMode, setFeedMode] = useState<'feed' | 'following'>('feed');
-  const [profileUsername, setProfileUsername] = useState<string>('');
-  const [profileInitialTab, setProfileInitialTab] = useState<'posts' | 'channel' | 'saved'>('posts');
-  const [exploreInitialQuery, setExploreInitialQuery] = useState<string>('');
+  const [profileUsername, setProfileUsername] = useState<string>(
+    initialRouteRef.current.username || ''
+  );
+  const [profileInitialTab, setProfileInitialTab] = useState<'posts' | 'channel' | 'saved'>(
+    initialRouteRef.current.profileTab || 'posts'
+  );
+  const [exploreInitialQuery, setExploreInitialQuery] = useState<string>(
+    initialRouteRef.current.exploreQuery || ''
+  );
   const [folder, setFolder] = useState<ChatFolder>('all');
   const [chatSearch, setChatSearch] = useState('');
   const [draftsByChat, setDraftsByChat] = useState<Record<number, string>>(() => getAllDrafts());
 
   const [chats, setChats] = useState<Chat[]>([]);
-  const [activeChatId, setActiveChatId] = useState<number | null>(null);
+  const [activeChatId, setActiveChatId] = useState<number | null>(
+    initialRouteRef.current.chatId ?? null
+  );
   const [messagesByChat, setMessagesByChat] = useState<Record<number, Message[]>>({});
   const [hasMoreByChat, setHasMoreByChat] = useState<Record<number, boolean>>({});
   const [onlineUsers, setOnlineUsers] = useState<Set<number>>(new Set());
@@ -273,7 +290,9 @@ export default function App() {
     async (u: User) => {
       userRef.current = u;
       setUser(u);
-      setProfileUsername(u.username);
+      if (!initialRouteRef.current.username) {
+        setProfileUsername(u.username);
+      }
       if (u.theme_accent && u.theme_accent !== getPrefs().accent) {
         const next = updatePrefs({ accent: u.theme_accent as AccentKey });
         setPrefs(next);
@@ -289,8 +308,15 @@ export default function App() {
         refreshNotifications(),
       ]);
       const loadedChats = results[0].status === 'fulfilled' ? results[0].value : [];
-      if (loadedChats.length > 0 && window.innerWidth >= 768) {
-        await selectChat(loadedChats[0].id);
+      const initRoute = initialRouteRef.current;
+      if (initRoute.tab === 'chats') {
+        if (initRoute.chatId && loadedChats.some((c) => c.id === initRoute.chatId)) {
+          await selectChat(initRoute.chatId);
+        } else if (loadedChats.length > 0 && window.innerWidth >= 768) {
+          await selectChat(loadedChats[0].id);
+        } else {
+          setActiveChatId(null);
+        }
       }
     },
     [refreshChats, refreshPosts, refreshStories, refreshNotes, refreshUsers, refreshNotifications, selectChat]
@@ -551,7 +577,10 @@ export default function App() {
         );
       } else if (ev.type === 'notification:new' && ev.notification) {
         setNotifications((prev) => [ev.notification, ...prev.slice(0, 49)]);
-        setUnreadNotifs((c) => c + 1);
+        const curPrefs = getPrefs();
+        if (curPrefs.notifySocial && !isDndActive(curPrefs)) {
+          setUnreadNotifs((c) => c + 1);
+        }
       } else if (ev.type === 'chat:created' || ev.type === 'chat:updated' || ev.type === 'chat:member_left') {
         refreshChats();
       } else if (ev.type === 'post:new') {
@@ -650,6 +679,56 @@ export default function App() {
     };
   }, [user, prefs.appLockPin, prefs.appLockTimeoutMin]);
 
+  // Sync app navigation state -> browser URL (History API)
+  useEffect(() => {
+    if (!user) return;
+    if (isPoppingRef.current) {
+      isPoppingRef.current = false;
+      return;
+    }
+    const replace = !hasSyncedUrlRef.current;
+    hasSyncedUrlRef.current = true;
+    syncBrowserUrl(
+      {
+        tab: activeTab,
+        chatId: activeChatId,
+        username: profileUsername || user.username,
+        profileTab: profileInitialTab,
+        exploreQuery: exploreInitialQuery,
+      },
+      replace
+    );
+  }, [user, activeTab, activeChatId, profileUsername, profileInitialTab, exploreInitialQuery]);
+
+  // Handle browser Back / Forward buttons
+  useEffect(() => {
+    if (!user) return;
+    const onPopState = () => {
+      isPoppingRef.current = true;
+      const route = parseRoute(window.location.pathname, window.location.search);
+      if (route.tab === 'chats') {
+        if (typeof route.chatId === 'number' && route.chatId > 0) {
+          void selectChat(route.chatId);
+        } else {
+          activeChatRef.current = null;
+          setActiveChatId(null);
+          setActiveTab('chats');
+        }
+      } else if (route.tab === 'profile') {
+        setProfileUsername(route.username || userRef.current?.username || '');
+        setProfileInitialTab(route.profileTab || 'posts');
+        setActiveTab('profile');
+      } else if (route.tab === 'explore') {
+        setExploreInitialQuery(route.exploreQuery || '');
+        setActiveTab('explore');
+      } else {
+        setActiveTab(route.tab);
+      }
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, [user, selectChat]);
+
   // Desktop keyboard shortcuts
   useEffect(() => {
     if (!user || appLocked) return;
@@ -660,7 +739,7 @@ export default function App() {
         e.preventDefault();
         setActiveTab('chats');
         window.setTimeout(() => {
-          const el = document.querySelector<HTMLInputElement>('input[aria-label="Поиск чатов"]');
+          const el = document.getElementById('quki-chat-search') as HTMLInputElement | null;
           el?.focus();
         }, 40);
         return;
@@ -669,8 +748,9 @@ export default function App() {
         if (e.key === '1') { e.preventDefault(); setActiveTab('chats'); }
         else if (e.key === '2') { e.preventDefault(); setActiveTab('feed'); }
         else if (e.key === '3') { e.preventDefault(); setActiveTab('clips'); }
-        else if (e.key === '4') { e.preventDefault(); setProfileUsername(user.username); setActiveTab('profile'); }
-        else if (e.key === '5') { e.preventDefault(); setActiveTab('settings'); }
+        else if (e.key === '4') { e.preventDefault(); setExploreInitialQuery(''); setActiveTab('explore'); }
+        else if (e.key === '5') { e.preventDefault(); setProfileUsername(user.username); setActiveTab('profile'); }
+        else if (e.key === '6') { e.preventDefault(); setActiveTab('settings'); }
       }
     };
     window.addEventListener('keydown', onKeyDown);
@@ -752,6 +832,11 @@ export default function App() {
     setWatchTogetherChatId(null);
     setEditProfileState(null);
     earlyIceRef.current = {};
+    hasSyncedUrlRef.current = false;
+    initialRouteRef.current = { tab: 'chats', chatId: null };
+    if (typeof window !== 'undefined' && window.history) {
+      window.history.replaceState(null, '', '/');
+    }
   }, []);
 
   useEffect(() => {
@@ -951,22 +1036,13 @@ export default function App() {
                 onlineUsers={onlineUsers}
                 typingByChat={typingByChat}
                 draftsByChat={draftsByChat}
-                storyGroups={storyGroups}
-                notes={notes}
+                unreadNotifs={unreadNotifs}
                 onSelectChat={selectChat}
-                onOpenSettings={() => {
-                  setPrevTab('chats');
-                  setActiveTab('settings');
-                }}
+                onOpenNotifications={() => setNotificationsOpen(true)}
                 onOpenSaved={openSavedMessages}
                 onFolderChange={setFolder}
                 onSearchChange={setChatSearch}
                 onNewChat={() => setNewChatOpen(true)}
-                onCreateStory={() => setCreateStoryOpen(true)}
-                onEditNote={() => setNoteModalOpen(true)}
-                onInspectNote={(n) => setInspectNote(n)}
-                onOpenStory={(idx) => setStoryViewerIdx(idx)}
-                onOpenProfile={(uname) => openProfile(uname)}
               />
             </div>
 
@@ -1028,6 +1104,7 @@ export default function App() {
                 onFeedModeChange={handleFeedModeChange}
                 onOpenNotifications={() => setNotificationsOpen(true)}
                 onOpenCreate={() => setQuickCreateOpen(true)}
+                onCreatePost={() => setCreatePostMode('post')}
                 onUpdatePost={updatePostInState}
                 onDeletePost={deletePostInState}
                 onFollowToggle={updateFollowInPosts}
@@ -1089,7 +1166,9 @@ export default function App() {
                 initialTab={profileInitialTab}
                 globalPosts={posts}
                 storyGroups={storyGroups}
+                unreadNotifs={unreadNotifs}
                 onBack={() => setActiveTab(prevTab)}
+                onOpenNotifications={() => setNotificationsOpen(true)}
                 onOpenSettings={() => {
                   setPrevTab('profile');
                   setActiveTab('settings');
