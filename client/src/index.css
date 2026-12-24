@@ -244,13 +244,13 @@ html.glass-eco .glass-dark-pill {
 }
 
 html.dark .auth-glass-card {
-  background: rgba(15, 19, 29, 0.72);
-  backdrop-filter: blur(24px) saturate(170%);
-  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  background: rgba(11, 11, 14, 0.74);
+  backdrop-filter: blur(24px) saturate(115%);
+  -webkit-backdrop-filter: blur(24px) saturate(115%);
   border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    0 28px 70px -12px rgba(0, 0, 0, 0.65),
-    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+    0 28px 70px -12px rgba(0, 0, 0, 0.75),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12);
 }
 
 html.glass-eco .auth-glass-card,

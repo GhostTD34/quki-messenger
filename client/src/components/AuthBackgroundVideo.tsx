@@ -90,12 +90,12 @@ export const AuthBackgroundVideo: React.FC<Props> = ({ className = '' }) => {
   return (
     <>
       <div
-        className={`absolute inset-0 z-0 overflow-hidden pointer-events-none select-none bg-[#060911] ${className}`}
+        className={`absolute inset-0 z-0 overflow-hidden pointer-events-none select-none bg-[#030305] ${className}`}
         aria-hidden="true"
       >
         {/* Instant-load poster layer (prevents any black flash before video decodes) */}
         <img
-          src="/assets/auth-bg-poster.jpg?v=2"
+          src="/assets/auth-bg-poster.jpg?v=3"
           alt=""
           aria-hidden="true"
           className="absolute inset-0 w-full h-full object-cover scale-[1.02]"
@@ -105,8 +105,8 @@ export const AuthBackgroundVideo: React.FC<Props> = ({ className = '' }) => {
         {(!motionRestricted || !paused) && (
           <video
             ref={videoRef}
-            src="/assets/auth-bg.mp4?v=2"
-            poster="/assets/auth-bg-poster.jpg?v=2"
+            src="/assets/auth-bg.mp4?v=3"
+            poster="/assets/auth-bg-poster.jpg?v=3"
             autoPlay={!paused}
             loop
             muted
@@ -125,7 +125,7 @@ export const AuthBackgroundVideo: React.FC<Props> = ({ className = '' }) => {
         )}
 
         {/* Theme-adaptive readability scrim */}
-        <div className="absolute inset-0 bg-white/35 backdrop-blur-[2px] dark:bg-transparent dark:bg-[radial-gradient(circle_at_center,rgba(6,9,17,0.18)_0%,rgba(6,9,17,0.58)_100%)] dark:backdrop-blur-0" />
+        <div className="absolute inset-0 bg-white/35 backdrop-blur-[2px] dark:bg-transparent dark:bg-[radial-gradient(circle_at_center,rgba(0,0,0,0.05)_0%,rgba(0,0,0,0.45)_100%)] dark:backdrop-blur-0" />
       </div>
 
       {/* Subtle pause/play control in bottom-right corner */}
