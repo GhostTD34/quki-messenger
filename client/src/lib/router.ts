@@ -3,6 +3,7 @@ import type { MainTab } from '../types';
 export interface AppRoute {
   tab: MainTab;
   chatId?: number | null;
+  postId?: number | null;
   username?: string;
   profileTab?: 'posts' | 'channel' | 'saved';
   exploreQuery?: string;
@@ -13,6 +14,14 @@ const VALID_PROFILE_TABS = new Set(['posts', 'channel', 'saved']);
 export function parseRoute(pathname: string, search = ''): AppRoute {
   const cleanPath = (pathname || '/').replace(/\/+$/, '') || '/';
   const params = new URLSearchParams(search || '');
+
+  const postMatch = cleanPath.match(/^\/(?:post|p)\/(\d+)$/);
+  if (postMatch) {
+    const id = Number(postMatch[1]);
+    if (Number.isInteger(id) && id > 0) {
+      return { tab: 'feed', postId: id };
+    }
+  }
 
   const chatMatch = cleanPath.match(/^\/chat\/(\d+)$/);
   if (chatMatch) {
@@ -59,6 +68,9 @@ export function parseRoute(pathname: string, search = ''): AppRoute {
 }
 
 export function buildRouteUrl(route: AppRoute): string {
+  if (typeof route.postId === 'number' && route.postId > 0) {
+    return `/post/${route.postId}`;
+  }
   switch (route.tab) {
     case 'chats':
       return typeof route.chatId === 'number' && route.chatId > 0

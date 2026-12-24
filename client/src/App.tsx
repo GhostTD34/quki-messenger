@@ -41,6 +41,7 @@ import {
   CommentsModal,
   CreatePostModal,
   CreateStoryModal,
+  EditPostModal,
   EditProfileModal,
   ForwardMessageModal,
   GroupInfoModal,
@@ -50,6 +51,7 @@ import {
   NotePreviewModal,
   NotificationsModal,
   QuickCreateModal,
+  ReportModal,
   SharePostModal,
   UserListModal,
 } from './components/Modals';
@@ -96,6 +98,8 @@ export default function App() {
   const [unreadNotifs, setUnreadNotifs] = useState(0);
 
   const [posts, setPosts] = useState<Post[]>([]);
+  const [postsHasMore, setPostsHasMore] = useState(false);
+  const [loadingMorePosts, setLoadingMorePosts] = useState(false);
   const [storyGroups, setStoryGroups] = useState<StoryGroup[]>([]);
   const [notes, setNotes] = useState<Note[]>([]);
   const [users, setUsers] = useState<User[]>([]);
@@ -115,6 +119,12 @@ export default function App() {
   const [forwardMsg, setForwardMsg] = useState<Message | null>(null);
   const [commentsPost, setCommentsPost] = useState<Post | null>(null);
   const [sharePost, setSharePost] = useState<Post | null>(null);
+  const [editPostModal, setEditPostModal] = useState<Post | null>(null);
+  const [reportTarget, setReportTarget] = useState<{
+    type: 'user' | 'post' | 'comment' | 'message' | 'story' | 'chat';
+    id: number;
+    label: string;
+  } | null>(null);
   const [lightboxPost, setLightboxPost] = useState<Post | null>(null);
   const [zoomImg, setZoomImg] = useState<string | null>(null);
   const [secretViewUrl, setSecretViewUrl] = useState<string | null>(null);
@@ -199,13 +209,75 @@ export default function App() {
   }, []);
 
   const refreshPostsSeqRef = useRef(0);
+  const loadingMorePostsRef = useRef(false);
   const refreshPosts = useCallback(async (mode?: 'feed' | 'following') => {
     const seq = ++refreshPostsSeqRef.current;
     const targetMode = mode ?? feedModeRef.current;
-    const res = await api<{ posts: Post[] }>(`/api/posts?tab=${targetMode}`);
+    const res = await api<{ posts: Post[]; has_more?: boolean }>(`/api/posts?tab=${targetMode}&limit=40`);
     if (seq === refreshPostsSeqRef.current) {
       setPosts(res.posts || []);
+      setPostsHasMore(Boolean(res.has_more));
     }
+  }, []);
+
+  const loadMorePosts = useCallback(async () => {
+    if (loadingMorePostsRef.current) return;
+    const oldest = posts[posts.length - 1];
+    if (!oldest) return;
+    loadingMorePostsRef.current = true;
+    setLoadingMorePosts(true);
+    const targetMode = feedModeRef.current;
+    try {
+      const res = await api<{ posts: Post[]; has_more?: boolean }>(
+        `/api/posts?tab=${targetMode}&before_id=${oldest.id}&limit=40`
+      );
+      if (targetMode !== feedModeRef.current) return;
+      const incoming = res.posts || [];
+      setPosts((prev) => {
+        const ids = new Set(prev.map((p) => p.id));
+        const unique = incoming.filter((p) => !ids.has(p.id));
+        return [...prev, ...unique];
+      });
+      setPostsHasMore(Boolean(res.has_more));
+    } catch (err: any) {
+      showToast(err.message);
+    } finally {
+      loadingMorePostsRef.current = false;
+      setLoadingMorePosts(false);
+    }
+  }, [posts, showToast]);
+
+  const openPostById = useCallback(
+    async (postId: number, withComments = false) => {
+      try {
+        const res = await api<{ post: Post }>(`/api/posts/${postId}`);
+        if (res.post) {
+          setLightboxPost(res.post);
+          if (withComments) setCommentsPost(res.post);
+        }
+      } catch (err: any) {
+        showToast(err.message || 'Публикация не найдена');
+      }
+    },
+    [showToast]
+  );
+
+  const appendMessageLocally = useCallback((chatId: number, message: Message) => {
+    setMessagesByChat((prev) => {
+      const list = prev[chatId] || [];
+      if (list.some((m) => m.id === message.id)) return prev;
+      return { ...prev, [chatId]: [...list, message] };
+    });
+    setChats((prev) => {
+      const updated = prev.map((c) =>
+        c.id === chatId
+          ? { ...c, last_message: message, updated_at: message.created_at, unread_count: 0 }
+          : c
+      );
+      return updated.sort(
+        (a, b) => (b.pinned ? 1 : 0) - (a.pinned ? 1 : 0) || b.updated_at - a.updated_at
+      );
+    });
   }, []);
 
   const refreshStories = useCallback(async () => {
@@ -310,7 +382,10 @@ export default function App() {
       ]);
       const loadedChats = results[0].status === 'fulfilled' ? results[0].value : [];
       const initRoute = initialRouteRef.current;
-      if (initRoute.tab === 'chats') {
+      if (typeof initRoute.postId === 'number' && initRoute.postId > 0) {
+        setActiveTab('feed');
+        await openPostById(initRoute.postId);
+      } else if (initRoute.tab === 'chats') {
         if (initRoute.chatId && loadedChats.some((c) => c.id === initRoute.chatId)) {
           await selectChat(initRoute.chatId);
         } else if (loadedChats.length > 0 && window.innerWidth >= 768) {
@@ -320,7 +395,7 @@ export default function App() {
         }
       }
     },
-    [refreshChats, refreshPosts, refreshStories, refreshNotes, refreshUsers, refreshNotifications, selectChat]
+    [refreshChats, refreshPosts, refreshStories, refreshNotes, refreshUsers, refreshNotifications, selectChat, openPostById]
   );
 
   useEffect(() => {
@@ -619,6 +694,11 @@ export default function App() {
         ) {
           setPosts((prev) => (prev.some((p) => p.id === ev.post.id) ? prev : [ev.post, ...prev]));
         }
+      } else if (ev.type === 'post:updated' && ev.post) {
+        setPosts((prev) => prev.map((p) => (p.id === ev.post.id ? { ...p, ...ev.post } : p)));
+        setLightboxPost((cur) => (cur?.id === ev.post.id ? { ...cur, ...ev.post } : cur));
+        setCommentsPost((cur) => (cur?.id === ev.post.id ? { ...cur, ...ev.post } : cur));
+        setSharePost((cur) => (cur?.id === ev.post.id ? { ...cur, ...ev.post } : cur));
       } else if (ev.type === 'post:deleted') {
         setPosts((prev) => prev.filter((p) => p.id !== ev.post_id));
         setLightboxPost((cur) => (cur?.id === ev.post_id ? null : cur));
@@ -720,13 +800,14 @@ export default function App() {
       {
         tab: activeTab,
         chatId: activeChatId,
+        postId: lightboxPost?.id ?? null,
         username: profileUsername || user.username,
         profileTab: profileInitialTab,
         exploreQuery: exploreInitialQuery,
       },
       replace
     );
-  }, [user, activeTab, activeChatId, profileUsername, profileInitialTab, exploreInitialQuery]);
+  }, [user, activeTab, activeChatId, lightboxPost?.id, profileUsername, profileInitialTab, exploreInitialQuery]);
 
   // Handle browser Back / Forward buttons
   useEffect(() => {
@@ -734,6 +815,11 @@ export default function App() {
     const onPopState = () => {
       isPoppingRef.current = true;
       const route = parseRoute(window.location.pathname, window.location.search);
+      if (typeof route.postId === 'number' && route.postId > 0) {
+        void openPostById(route.postId);
+        return;
+      }
+      setLightboxPost(null);
       if (route.tab === 'chats') {
         if (typeof route.chatId === 'number' && route.chatId > 0) {
           void selectChat(route.chatId);
@@ -755,7 +841,7 @@ export default function App() {
     };
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
-  }, [user, selectChat]);
+  }, [user, selectChat, openPostById]);
 
   // Desktop keyboard shortcuts
   useEffect(() => {
@@ -832,6 +918,8 @@ export default function App() {
     setMessagesByChat({});
     setHasMoreByChat({});
     setPosts([]);
+    setPostsHasMore(false);
+    setLoadingMorePosts(false);
     setStoryGroups([]);
     setNotes([]);
     setUsers([]);
@@ -857,6 +945,8 @@ export default function App() {
     setForwardMsg(null);
     setCommentsPost(null);
     setSharePost(null);
+    setEditPostModal(null);
+    setReportTarget(null);
     setLightboxPost(null);
     setZoomImg(null);
     setSecretViewUrl(null);
@@ -1103,6 +1193,7 @@ export default function App() {
                 onLoadOlder={loadOlderMessages}
                 onBackMobile={() => setActiveChatId(null)}
                 onRefreshChats={refreshChats}
+                onMessageSent={appendMessageLocally}
                 onDraftChange={(cid, val) =>
                   setDraftsByChat((prev) => {
                     const copy = { ...prev };
@@ -1142,12 +1233,23 @@ export default function App() {
                 storyGroups={storyGroups}
                 notes={notes}
                 unreadNotifs={unreadNotifs}
+                hasMore={postsHasMore}
+                loadingMore={loadingMorePosts}
+                onLoadMore={loadMorePosts}
                 onFeedModeChange={handleFeedModeChange}
                 onOpenNotifications={() => setNotificationsOpen(true)}
                 onOpenCreate={() => setQuickCreateOpen(true)}
                 onCreatePost={() => setCreatePostMode('post')}
                 onUpdatePost={updatePostInState}
                 onDeletePost={deletePostInState}
+                onEditPost={(p) => setEditPostModal(p)}
+                onReportPost={(p) =>
+                  setReportTarget({
+                    type: 'post',
+                    id: p.id,
+                    label: `Публикация @${p.author.username}`,
+                  })
+                }
                 onFollowToggle={updateFollowInPosts}
                 onOpenProfile={(uname) => openProfile(uname)}
                 onOpenComments={(p) => setCommentsPost(p)}
@@ -1234,6 +1336,13 @@ export default function App() {
                 }}
                 onOpenPostModal={(p) => setLightboxPost(p)}
                 onEditProfile={(prof, onDone) => setEditProfileState({ profile: prof, onDone })}
+                onReportUser={(prof) =>
+                  setReportTarget({
+                    type: 'user',
+                    id: prof.id,
+                    label: `Профиль @${prof.username}`,
+                  })
+                }
                 onOpenCreate={() => setQuickCreateOpen(true)}
                 onToast={showToast}
               />
@@ -1450,6 +1559,7 @@ export default function App() {
           }}
           onOpenProfile={(uname) => openProfile(uname)}
           onOpenChatId={(cid) => selectChat(cid)}
+          onOpenPostId={(pid) => openPostById(pid, true)}
         />
       )}
 
@@ -1490,9 +1600,18 @@ export default function App() {
         <GroupInfoModal
           me={user}
           chat={groupInfoChat}
+          users={users}
           onClose={() => setGroupInfoChatId(null)}
           onOpenProfile={openProfile}
           onRefreshChats={refreshChats}
+          onLeftChat={(cid) => {
+            if (activeChatRef.current === cid) {
+              activeChatRef.current = null;
+              setActiveChatId(null);
+            }
+            setChats((prev) => prev.filter((c) => c.id !== cid));
+            refreshChats();
+          }}
           onToast={showToast}
         />
       )}
@@ -1565,6 +1684,14 @@ export default function App() {
             compact
             onUpdatePost={updatePostInState}
             onDeletePost={deletePostInState}
+            onEditPost={(p) => setEditPostModal(p)}
+            onReportPost={(p) =>
+              setReportTarget({
+                type: 'post',
+                id: p.id,
+                label: `Публикация @${p.author.username}`,
+              })
+            }
             onFollowToggle={updateFollowInPosts}
             onOpenProfile={(uname) => {
               setLightboxPost(null);
@@ -1623,6 +1750,28 @@ export default function App() {
           chats={chats}
           onClose={() => setSharePost(null)}
           onSent={(chatTitle) => showToast(`Отправлено в «${chatTitle}»`)}
+          onToast={showToast}
+        />
+      )}
+
+      {editPostModal && (
+        <EditPostModal
+          post={editPostModal}
+          onClose={() => setEditPostModal(null)}
+          onSaved={(updated) => {
+            updatePostInState(updated);
+            setSharePost((cur) => (cur?.id === updated.id ? updated : cur));
+          }}
+          onToast={showToast}
+        />
+      )}
+
+      {reportTarget && (
+        <ReportModal
+          targetType={reportTarget.type}
+          targetId={reportTarget.id}
+          targetLabel={reportTarget.label}
+          onClose={() => setReportTarget(null)}
           onToast={showToast}
         />
       )}

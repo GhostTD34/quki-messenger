@@ -14,7 +14,9 @@ import {
 } from 'lucide-react';
 import { api, setToken } from '../lib/api';
 import type { User } from '../types';
+import { LegalModal } from './Modals';
 import { QukiLogo } from './QukiLogo';
+import { AuthBackgroundVideo } from './AuthBackgroundVideo';
 
 interface Props {
   onAuthenticated: (user: User) => void;
@@ -57,6 +59,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
   const [cooldown, setCooldown] = useState(0);
   const [showPass, setShowPass] = useState(false);
   const [showPass2, setShowPass2] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
 
   // Login state
   const [loginIdentifier, setLoginIdentifier] = useState('');
@@ -576,8 +579,10 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
             : 'Придумайте новый пароль от 6 символов';
 
   return (
-    <div className="h-full w-full overflow-y-auto quki-ambient flex flex-col p-4 sm:p-5">
-      <div className="w-full max-w-[400px] mx-auto my-auto glass-modal rounded-3xl p-6 flex flex-col items-center relative">
+    <div className="relative h-full w-full overflow-hidden quki-ambient">
+      <AuthBackgroundVideo />
+      <div className="relative z-10 h-full w-full overflow-y-auto flex flex-col p-4 sm:p-5">
+        <div className="w-full max-w-[400px] mx-auto my-auto glass-modal auth-glass-card rounded-3xl p-6 flex flex-col items-center relative">
         {showBack && (
           <button
             type="button"
@@ -936,6 +941,18 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
                 className="w-full px-3.5 py-2.5 rounded-xl glass-input text-[13.5px] text-tg-text placeholder:text-tg-subtle focus:outline-none resize-none"
               />
 
+              <p className="text-[11.5px] text-tg-muted text-center leading-relaxed px-1">
+                Создавая аккаунт, вы подтверждаете возраст 13+ и принимаете{' '}
+                <button
+                  type="button"
+                  onClick={() => setLegalOpen(true)}
+                  className="text-tg-accent hover:underline font-medium"
+                >
+                  условия и политику конфиденциальности
+                </button>
+                .
+              </p>
+
               {renderError()}
               {renderSubmitBtn(
                 'Создать аккаунт',
@@ -1077,6 +1094,8 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
           )}
         </div>
       </div>
+      </div>
+      {legalOpen && <LegalModal onClose={() => setLegalOpen(false)} />}
     </div>
   );
 };

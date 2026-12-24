@@ -61,6 +61,7 @@ interface Props {
   onLoadOlder: () => void;
   onBackMobile: () => void;
   onRefreshChats: () => void;
+  onMessageSent?: (chatId: number, msg: Message) => void;
   onDraftChange?: (chatId: number, text: string) => void;
   onOpenProfile: (username: string) => void;
   onOpenGroupInfo: (chat: Chat) => void;
@@ -89,6 +90,7 @@ export const ChatWindow: React.FC<Props> = ({
   onLoadOlder,
   onBackMobile,
   onRefreshChats,
+  onMessageSent,
   onDraftChange,
   onOpenProfile,
   onOpenGroupInfo,
@@ -157,6 +159,7 @@ export const ChatWindow: React.FC<Props> = ({
   const recStartingRef = useRef(false);
   const recAutoStopRef = useRef<number | null>(null);
   const pendingUrlRef = useRef<string | null>(null);
+  const sendingRef = useRef(false);
 
   const clearPendingMedia = () => {
     if (pendingUrlRef.current) {
@@ -436,9 +439,11 @@ export const ChatWindow: React.FC<Props> = ({
   };
 
   const submitText = async () => {
+    if (sendingRef.current) return;
     const trimmed = text.trim();
 
     if (pendingMedia && !editingMsg) {
+      sendingRef.current = true;
       const { file, isVideo } = pendingMedia;
       const savedReply = replyTo;
       const savedText = text;
@@ -450,7 +455,8 @@ export const ChatWindow: React.FC<Props> = ({
       if (replyTo) fd.append('reply_to_id', String(replyTo.id));
       socket.send({ type: 'typing', chat_id: chat.id, is_typing: false });
       try {
-        await api(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
+        const res = await api<{ message?: Message }>(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
+        if (res?.message) onMessageSent?.(chat.id, res.message);
         clearPendingMedia();
         setText('');
         setDraft(chat.id, '');
@@ -467,6 +473,8 @@ export const ChatWindow: React.FC<Props> = ({
         setText(savedText);
         setReplyTo(savedReply);
         onToast(err.message);
+      } finally {
+        sendingRef.current = false;
       }
       return;
     }
@@ -474,6 +482,7 @@ export const ChatWindow: React.FC<Props> = ({
     if (!trimmed) return;
 
     if (editingMsg) {
+      sendingRef.current = true;
       const targetId = editingMsg.id;
       try {
         await api(`/api/messages/${targetId}`, { method: 'PATCH', json: { text: trimmed } });
@@ -481,10 +490,13 @@ export const ChatWindow: React.FC<Props> = ({
         setText(getDraft(chat.id));
       } catch (err: any) {
         onToast(err.message);
+      } finally {
+        sendingRef.current = false;
       }
       return;
     }
 
+    sendingRef.current = true;
     const savedReply = replyTo;
     const savedText = text;
     setText('');
@@ -502,7 +514,8 @@ export const ChatWindow: React.FC<Props> = ({
     if (replyTo) fd.append('reply_to_id', String(replyTo.id));
     setReplyTo(null);
     try {
-      await api(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
+      const res = await api<{ message?: Message }>(`/api/chats/${chat.id}/messages`, { method: 'POST', body: fd });
+      if (res?.message) onMessageSent?.(chat.id, res.message);
       playMessageSent();
     } catch (err: any) {
       setText(savedText);
@@ -510,6 +523,8 @@ export const ChatWindow: React.FC<Props> = ({
       onDraftChange?.(chat.id, savedText);
       setReplyTo(savedReply);
       onToast(err.message);
+    } finally {
+      sendingRef.current = false;
     }
   };
 

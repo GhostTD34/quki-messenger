@@ -6,6 +6,7 @@ import {
   ChevronLeft,
   ChevronRight,
   Clapperboard,
+  Flag,
   Heart,
   Image as ImageIcon,
   Link2,
@@ -14,6 +15,7 @@ import {
   MessageSquarePlus,
   Send,
   Share2,
+  Shield,
   Sparkles,
   Star,
   Trash2,
@@ -971,7 +973,7 @@ export const SharePostModal: React.FC<{
       )
     : sendable;
 
-  const shareUrl = `${window.location.origin}/u/${encodeURIComponent(post.author.username)}`;
+  const shareUrl = `${window.location.origin}/post/${post.id}`;
 
   const copyLink = async () => {
     try {
@@ -1278,7 +1280,11 @@ export const NotificationsModal: React.FC<{
   onMarkAllRead: () => void;
   onOpenProfile: (username: string) => void;
   onOpenChatId: (chatId: number) => void;
-}> = ({ notifications, onClose, onMarkAllRead, onOpenProfile, onOpenChatId }) => {
+  onOpenPostId?: (postId: number) => void;
+}> = ({ notifications, onClose, onMarkAllRead, onOpenProfile, onOpenChatId, onOpenPostId }) => {
+  const [unreadSnapshot] = useState<Set<number>>(
+    () => new Set(notifications.filter((n) => !n.is_read).map((n) => n.id))
+  );
   useEffect(() => {
     onMarkAllRead();
   }, []);
@@ -1303,45 +1309,55 @@ export const NotificationsModal: React.FC<{
         </div>
       ) : (
         <div className="space-y-1.5 max-h-[380px] overflow-y-auto">
-          {notifications.map((n) => (
-            <button
-              key={n.id}
-              type="button"
-              onClick={() => {
-                onClose();
-                if (n.kind === 'story_reply' && n.entity_id) {
-                  onOpenChatId(n.entity_id);
-                } else if (n.actor) {
-                  onOpenProfile(n.actor.username);
-                }
-              }}
-              className="w-full flex items-center gap-3 p-2.5 rounded-2xl glass-card hover:brightness-105 text-left transition"
-            >
-              <div className="relative shrink-0">
-                <img
-                  src={n.actor?.avatar_url || '/assets/quki-logo.png'}
-                  alt=""
-                  className="w-10 h-10 rounded-full object-cover"
-                />
-                <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-tg-sidebar border border-tg-border flex items-center justify-center">
-                  {iconForKind(n.kind)}
-                </span>
-              </div>
-              <div className="flex-1 min-w-0">
-                <div className="text-[13px] text-tg-text leading-snug">
-                  <span className="font-semibold mr-1">{n.actor?.display_name || 'Кто-то'}</span>
-                  <span className="text-tg-muted">
-                    {n.kind === 'comment'
-                      ? `прокомментировал(а): «${n.text}»`
-                      : n.kind === 'story_reply'
-                      ? `ответил(а) на сторис: «${n.text}»`
-                      : n.text}
+          {notifications.map((n) => {
+            const isUnread = unreadSnapshot.has(n.id);
+            return (
+              <button
+                key={n.id}
+                type="button"
+                onClick={() => {
+                  onClose();
+                  if (n.kind === 'story_reply' && n.entity_id) {
+                    onOpenChatId(n.entity_id);
+                  } else if ((n.kind === 'like' || n.kind === 'comment') && n.entity_id && onOpenPostId) {
+                    onOpenPostId(n.entity_id);
+                  } else if (n.actor) {
+                    onOpenProfile(n.actor.username);
+                  }
+                }}
+                className={`w-full flex items-center gap-3 p-2.5 rounded-2xl glass-card hover:brightness-105 text-left transition ${
+                  isUnread ? 'ring-1 ring-tg-accent/40 bg-tg-accent/10' : ''
+                }`}
+              >
+                <div className="relative shrink-0">
+                  <img
+                    src={n.actor?.avatar_url || '/assets/quki-logo.png'}
+                    alt=""
+                    className="w-10 h-10 rounded-full object-cover"
+                  />
+                  <span className="absolute -bottom-1 -right-1 w-5 h-5 rounded-full bg-tg-sidebar border border-tg-border flex items-center justify-center">
+                    {iconForKind(n.kind)}
                   </span>
                 </div>
-                <div className="text-[11px] text-tg-subtle mt-0.5">{formatRelative(n.created_at)}</div>
-              </div>
-            </button>
-          ))}
+                <div className="flex-1 min-w-0">
+                  <div className="text-[13px] text-tg-text leading-snug">
+                    <span className="font-semibold mr-1">{n.actor?.display_name || 'Кто-то'}</span>
+                    <span className="text-tg-muted">
+                      {n.kind === 'comment'
+                        ? `прокомментировал(а): «${n.text}»`
+                        : n.kind === 'story_reply'
+                        ? `ответил(а) на сторис: «${n.text}»`
+                        : n.text}
+                    </span>
+                  </div>
+                  <div className="text-[11px] text-tg-subtle mt-0.5">{formatRelative(n.created_at)}</div>
+                </div>
+                {isUnread && (
+                  <span className="w-2 h-2 rounded-full bg-tg-accent shrink-0" aria-label="Новое" />
+                )}
+              </button>
+            );
+          })}
         </div>
       )}
     </ModalShell>
@@ -1429,3 +1445,226 @@ export const UserListModal: React.FC<{
     </ModalShell>
   );
 };
+
+/* ==================== EDIT POST MODAL ==================== */
+export const EditPostModal: React.FC<{
+  post: Post;
+  onClose: () => void;
+  onSaved: (updated: Post) => void;
+  onToast: (m: string) => void;
+}> = ({ post, onClose, onSaved, onToast }) => {
+  const [caption, setCaption] = useState(post.caption || '');
+  const [location, setLocation] = useState(post.location || '');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      const res = await api<{ post: Post }>(`/api/posts/${post.id}`, {
+        method: 'PATCH',
+        json: { caption: caption.trim(), location: location.trim() },
+      });
+      onSaved(res.post);
+      onToast('Публикация обновлена');
+      onClose();
+    } catch (err: any) {
+      onToast(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalShell title="Редактировать публикацию" onClose={onClose} maxWidth="max-w-[440px]">
+      <form onSubmit={submit} className="space-y-3">
+        <div>
+          <label className="block text-[12px] font-medium text-tg-muted mb-1">Описание</label>
+          <textarea
+            value={caption}
+            onChange={(e) => setCaption(e.target.value)}
+            maxLength={2200}
+            rows={4}
+            placeholder="Добавьте подпись к публикации..."
+            className="w-full px-3 py-2.5 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none resize-none"
+          />
+          <div className="text-right text-[11px] text-tg-subtle mt-0.5">{caption.length}/2200</div>
+        </div>
+        <div>
+          <label className="block text-[12px] font-medium text-tg-muted mb-1">Локация</label>
+          <input
+            type="text"
+            value={location}
+            onChange={(e) => setLocation(e.target.value)}
+            maxLength={80}
+            placeholder="Например, Алматы"
+            className="w-full h-10 px-3 rounded-xl glass-input text-[14px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
+          />
+        </div>
+        <div className="flex items-center justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 px-4 rounded-xl glass-btn text-[13px] font-medium text-tg-text"
+          >
+            Отмена
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="h-9 px-4 rounded-xl glass-btn-accent text-[13px] font-medium disabled:opacity-50"
+          >
+            {busy ? 'Сохранение...' : 'Сохранить'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+};
+
+/* ==================== REPORT MODAL ==================== */
+const REPORT_REASONS = [
+  'Спам или реклама',
+  'Оскорбления или травля',
+  'Мошенничество',
+  'Неприемлемый контент',
+  'Нарушение авторских прав',
+  'Другое',
+];
+
+export const ReportModal: React.FC<{
+  targetType: 'user' | 'post' | 'comment' | 'message' | 'story' | 'chat';
+  targetId: number;
+  targetLabel: string;
+  onClose: () => void;
+  onToast: (m: string) => void;
+}> = ({ targetType, targetId, targetLabel, onClose, onToast }) => {
+  const [reason, setReason] = useState(REPORT_REASONS[0]);
+  const [details, setDetails] = useState('');
+  const [busy, setBusy] = useState(false);
+
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy) return;
+    setBusy(true);
+    try {
+      await api('/api/reports', {
+        method: 'POST',
+        json: { target_type: targetType, target_id: targetId, reason, details: details.trim() },
+      });
+      onToast('Жалоба отправлена — спасибо, мы проверим');
+      onClose();
+    } catch (err: any) {
+      onToast(err.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <ModalShell title="Пожаловаться" onClose={onClose} maxWidth="max-w-[420px]">
+      <form onSubmit={submit} className="space-y-3">
+        <div className="text-[13px] text-tg-muted flex items-center gap-2">
+          <Flag className="w-4 h-4 text-rose-500 shrink-0" />
+          <span className="truncate">{targetLabel}</span>
+        </div>
+        <div className="space-y-1.5">
+          {REPORT_REASONS.map((r) => (
+            <button
+              key={r}
+              type="button"
+              onClick={() => setReason(r)}
+              className={`w-full px-3 py-2 rounded-xl text-left text-[13.5px] flex items-center justify-between transition-colors ${
+                reason === r
+                  ? 'bg-rose-500/15 text-rose-600 dark:text-rose-400 font-medium'
+                  : 'glass-btn text-tg-text hover:bg-tg-hover'
+              }`}
+            >
+              <span>{r}</span>
+              {reason === r && <Check className="w-4 h-4 shrink-0" />}
+            </button>
+          ))}
+        </div>
+        <textarea
+          value={details}
+          onChange={(e) => setDetails(e.target.value)}
+          maxLength={500}
+          rows={2}
+          placeholder="Комментарий (необязательно)"
+          className="w-full px-3 py-2 rounded-xl glass-input text-[13.5px] text-tg-text placeholder:text-tg-subtle focus:outline-none resize-none"
+        />
+        <div className="flex justify-end gap-2 pt-1">
+          <button
+            type="button"
+            onClick={onClose}
+            className="h-9 px-4 rounded-xl glass-btn text-[13px] font-medium text-tg-text"
+          >
+            Отмена
+          </button>
+          <button
+            type="submit"
+            disabled={busy}
+            className="h-9 px-4 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-[13px] font-medium disabled:opacity-50"
+          >
+            {busy ? 'Отправка...' : 'Отправить'}
+          </button>
+        </div>
+      </form>
+    </ModalShell>
+  );
+};
+
+/* ==================== LEGAL MODAL (TERMS & PRIVACY) ==================== */
+export const LegalModal: React.FC<{
+  onClose: () => void;
+}> = ({ onClose }) => (
+  <ModalShell title="Условия и конфиденциальность" onClose={onClose} maxWidth="max-w-[520px]">
+    <div className="space-y-4 max-h-[65dvh] overflow-y-auto pr-1 text-[13px] leading-relaxed text-tg-text/90">
+      <div className="flex items-start gap-2.5 p-3 rounded-2xl glass-card">
+        <Shield className="w-4 h-4 text-tg-accent shrink-0 mt-0.5" />
+        <p className="text-tg-muted">
+          Используя Quki Messenger, вы подтверждаете, что вам исполнилось 13 лет, и соглашаетесь с базовыми правилами безопасности и обработки данных.
+        </p>
+      </div>
+
+      <section className="space-y-1.5">
+        <h3 className="text-[14px] font-semibold text-tg-text">1. Правила сообщества</h3>
+        <p className="text-tg-muted">
+          В Quki запрещены спам, мошенничество, травля, выдача себя за других лиц, незаконный контент и нарушение авторских прав. При нарушениях контент и аккаунт могут быть ограничены по жалобам пользователей.
+        </p>
+      </section>
+
+      <section className="space-y-1.5">
+        <h3 className="text-[14px] font-semibold text-tg-text">2. Какие данные хранятся</h3>
+        <p className="text-tg-muted">
+          Мы храним только данные, необходимые для работы сервиса: профиль (@username, имя, фото, био), контакты для входа и восстановления (почта/телефон), ваши сообщения, публикации, сторис, заметки, подписки и активные сессии.
+        </p>
+      </section>
+
+      <section className="space-y-1.5">
+        <h3 className="text-[14px] font-semibold text-tg-text">3. Приватность и контроль</h3>
+        <p className="text-tg-muted">
+          Вы сами управляете видимостью статуса, сообщений, звонков, групп и сторис в разделе «Настройки → Конфиденциальность», можете завершить любые активные сессии, заблокировать пользователей и полностью удалить свой аккаунт вместе с данными.
+        </p>
+      </section>
+
+      <section className="space-y-1.5">
+        <h3 className="text-[14px] font-semibold text-tg-text">4. Ответственность</h3>
+        <p className="text-tg-muted">
+          Сервис предоставляется «как есть». Не передавайте пароли и коды подтверждения третьим лицам. Секретные фото (1×) удаляются с сервера после просмотра и закрытия.
+        </p>
+      </section>
+
+      <div className="pt-2 flex justify-end">
+        <button
+          type="button"
+          onClick={onClose}
+          className="h-9 px-5 rounded-xl glass-btn-accent text-[13px] font-medium"
+        >
+          Понятно
+        </button>
+      </div>
+    </div>
+  </ModalShell>
+);

@@ -36,7 +36,7 @@ import {
   X,
 } from 'lucide-react';
 import { SegmentedTabs, Select, SwitchRow } from './ui';
-import { ConfirmModal } from './Modals';
+import { ConfirmModal, LegalModal } from './Modals';
 import { api, setToken } from '../lib/api';
 import {
   playSpeakerTest,
@@ -158,6 +158,7 @@ export const SettingsView: React.FC<Props> = ({
   // Confirmations
   const [logoutConfirmOpen, setLogoutConfirmOpen] = useState(false);
   const [quickLogoutOpen, setQuickLogoutOpen] = useState(false);
+  const [legalOpen, setLegalOpen] = useState(false);
   const [resetConfirmOpen, setResetConfirmOpen] = useState(false);
   const [exportBusy, setExportBusy] = useState(false);
   const [storageStats, setStorageStats] = useState(() => getStorageBreakdown());
@@ -2461,6 +2462,13 @@ export const SettingsView: React.FC<Props> = ({
             <LogOut className="w-[18px] h-[18px] shrink-0" />
             <span className="truncate">Выйти из аккаунта</span>
           </button>
+          <button
+            type="button"
+            onClick={() => setLegalOpen(true)}
+            className="px-1.5 text-left text-[11.5px] text-tg-subtle hover:text-tg-text transition-colors"
+          >
+            Условия и конфиденциальность
+          </button>
           <div className="px-1.5 flex items-center gap-2">
             <QukiLogo size={18} className="rounded-md" />
             <span className="text-[12px] font-medium text-tg-muted">Quki Messenger</span>
@@ -2613,8 +2621,17 @@ export const SettingsView: React.FC<Props> = ({
                 </button>
               </SettingsGroup>
 
-              <div className="pt-1 text-center text-[11.5px] text-tg-subtle">
-                Quki Messenger · v3.5
+              <div className="pt-1 text-center space-y-1.5">
+                <button
+                  type="button"
+                  onClick={() => setLegalOpen(true)}
+                  className="text-[12px] text-tg-muted hover:text-tg-text underline-offset-2 hover:underline"
+                >
+                  Условия и конфиденциальность
+                </button>
+                <div className="text-[11.5px] text-tg-subtle">
+                  Quki Messenger · v3.5
+                </div>
               </div>
             </div>
           </>
@@ -2658,6 +2675,7 @@ export const SettingsView: React.FC<Props> = ({
           onLogout();
         }}
       />
+      {legalOpen && <LegalModal onClose={() => setLegalOpen(false)} />}
     </section>
   );
 };

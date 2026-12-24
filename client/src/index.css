@@ -235,6 +235,31 @@ html.glass-eco .glass-dark-pill {
   box-shadow: 0 24px 60px -12px rgba(0, 0, 0, 0.45);
 }
 
+.auth-glass-card {
+  background: rgba(255, 255, 255, 0.84);
+  backdrop-filter: blur(24px) saturate(165%);
+  -webkit-backdrop-filter: blur(24px) saturate(165%);
+  border: 1px solid rgba(255, 255, 255, 0.65);
+  box-shadow: 0 24px 64px -12px rgba(15, 23, 42, 0.28);
+}
+
+html.dark .auth-glass-card {
+  background: rgba(15, 19, 29, 0.72);
+  backdrop-filter: blur(24px) saturate(170%);
+  -webkit-backdrop-filter: blur(24px) saturate(170%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow:
+    0 28px 70px -12px rgba(0, 0, 0, 0.65),
+    inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}
+
+html.glass-eco .auth-glass-card,
+html.surface-clean .auth-glass-card {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+  background: rgb(var(--tg-sidebar) / 0.96) !important;
+}
+
 .glass-popover,
 .glass-pill {
   background: var(--glass-popover-bg);

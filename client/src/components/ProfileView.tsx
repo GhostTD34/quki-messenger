@@ -5,6 +5,7 @@ import {
   Ban,
   Bell,
   Bookmark,
+  Flag,
   Grid,
   Heart,
   Layers,
@@ -39,6 +40,7 @@ interface Props {
   onOpenChannel: (channelId: number) => void;
   onOpenPostModal: (post: Post) => void;
   onEditProfile: (profile: User, onUpdated: () => void) => void;
+  onReportUser?: (profile: User) => void;
   onOpenCreate: () => void;
   onToast: (msg: string) => void;
 }
@@ -59,6 +61,7 @@ export const ProfileView: React.FC<Props> = ({
   onOpenChannel,
   onOpenPostModal,
   onEditProfile,
+  onReportUser,
   onOpenCreate,
   onToast,
 }) => {
@@ -318,6 +321,19 @@ export const ProfileView: React.FC<Props> = ({
                     <Ban className="w-4 h-4 shrink-0" />
                     <span>{profile.is_blocked ? 'Разблокировать' : 'Заблокировать'}</span>
                   </button>
+                  {onReportUser && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        onReportUser(profile);
+                      }}
+                      className="w-full px-3.5 py-2 flex items-center gap-2 text-left hover:bg-tg-hover text-rose-500"
+                    >
+                      <Flag className="w-4 h-4 shrink-0" />
+                      <span>Пожаловаться</span>
+                    </button>
+                  )}
                 </div>
               )}
             </div>

@@ -11,5 +11,8 @@ export {
   SharePostModal,
   EditProfileModal,
   NotificationsModal,
+  EditPostModal,
+  ReportModal,
+  LegalModal,
   UserListModal,
 } from './modals/SocialModals';

@@ -7,10 +7,12 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  Flag,
   Heart,
   Image as ImageIcon,
   MessageCircle,
   MoreHorizontal,
+  Pencil,
   Plus,
   Search,
   Send,
@@ -29,6 +31,8 @@ interface PostCardProps {
   compact?: boolean;
   onUpdatePost: (post: Post) => void;
   onDeletePost?: (postId: number) => void;
+  onEditPost?: (post: Post) => void;
+  onReportPost?: (post: Post) => void;
   onFollowToggle: (userId: number, following: boolean) => void;
   onOpenProfile: (username: string) => void;
   onOpenComments: (post: Post) => void;
@@ -44,6 +48,8 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
   compact = false,
   onUpdatePost,
   onDeletePost,
+  onEditPost,
+  onReportPost,
   onFollowToggle,
   onOpenProfile,
   onOpenComments,
@@ -215,16 +221,14 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                 Подписаться
               </button>
             )}
-            {(post.author.id === me.id || post.author_following) && (
-              <button
-                type="button"
-                onClick={() => setMenuOpen((v) => !v)}
-                aria-label="Действия с публикацией"
-                className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
-              >
-                <MoreHorizontal className="w-4 h-4" />
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={() => setMenuOpen((v) => !v)}
+              aria-label="Действия с публикацией"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover transition-colors"
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
 
             {menuOpen && (
               <div className="absolute right-0 top-9 z-40 w-48 glass-popover rounded-2xl py-1 overflow-hidden text-[13px]">
@@ -237,6 +241,18 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                     Отписаться
                   </button>
                 )}
+                {post.author.id === me.id && onEditPost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onEditPost(post);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text flex items-center gap-2"
+                  >
+                    <Pencil className="w-3.5 h-3.5" /> Редактировать
+                  </button>
+                )}
                 {post.author.id === me.id && (
                   <button
                     type="button"
@@ -244,6 +260,18 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                     className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-rose-600 dark:text-rose-400 flex items-center gap-2"
                   >
                     <Trash2 className="w-3.5 h-3.5" /> Удалить публикацию
+                  </button>
+                )}
+                {post.author.id !== me.id && onReportPost && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMenuOpen(false);
+                      onReportPost(post);
+                    }}
+                    className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-rose-600 dark:text-rose-400 flex items-center gap-2"
+                  >
+                    <Flag className="w-3.5 h-3.5" /> Пожаловаться
                   </button>
                 )}
               </div>
@@ -443,12 +471,17 @@ interface FeedProps {
   storyGroups: StoryGroup[];
   notes: Note[];
   unreadNotifs: number;
+  hasMore?: boolean;
+  loadingMore?: boolean;
+  onLoadMore?: () => void;
   onFeedModeChange: (m: 'feed' | 'following') => void;
   onOpenNotifications: () => void;
   onOpenCreate: () => void;
   onCreatePost: () => void;
   onUpdatePost: (post: Post) => void;
   onDeletePost: (postId: number) => void;
+  onEditPost?: (post: Post) => void;
+  onReportPost?: (post: Post) => void;
   onFollowToggle: (userId: number, following: boolean) => void;
   onOpenProfile: (username: string) => void;
   onOpenComments: (post: Post) => void;
@@ -471,12 +504,17 @@ export const FeedView: React.FC<FeedProps> = ({
   storyGroups,
   notes,
   unreadNotifs,
+  hasMore = false,
+  loadingMore = false,
+  onLoadMore,
   onFeedModeChange,
   onOpenNotifications,
   onOpenCreate,
   onCreatePost,
   onUpdatePost,
   onDeletePost,
+  onEditPost,
+  onReportPost,
   onFollowToggle,
   onOpenProfile,
   onOpenComments,
@@ -657,22 +695,38 @@ export const FeedView: React.FC<FeedProps> = ({
                 </div>
               </div>
             ) : (
-              posts.map((post) => (
-                <MinimalPostItem
-                  key={post.id}
-                  me={me}
-                  post={post}
-                  onUpdatePost={onUpdatePost}
-                  onDeletePost={onDeletePost}
-                  onFollowToggle={onFollowToggle}
-                  onOpenProfile={onOpenProfile}
-                  onOpenComments={onOpenComments}
-                  onOpenLikes={onOpenLikes}
-                  onHashtagClick={onHashtagClick}
-                  onShareToChat={onShareToChat}
-                  onToast={onToast}
-                />
-              ))
+              <>
+                {posts.map((post) => (
+                  <MinimalPostItem
+                    key={post.id}
+                    me={me}
+                    post={post}
+                    onUpdatePost={onUpdatePost}
+                    onDeletePost={onDeletePost}
+                    onEditPost={onEditPost}
+                    onReportPost={onReportPost}
+                    onFollowToggle={onFollowToggle}
+                    onOpenProfile={onOpenProfile}
+                    onOpenComments={onOpenComments}
+                    onOpenLikes={onOpenLikes}
+                    onHashtagClick={onHashtagClick}
+                    onShareToChat={onShareToChat}
+                    onToast={onToast}
+                  />
+                ))}
+                {hasMore && onLoadMore && (
+                  <div className="flex justify-center pt-2 pb-4">
+                    <button
+                      type="button"
+                      disabled={loadingMore}
+                      onClick={onLoadMore}
+                      className="h-9 px-5 rounded-full glass-btn text-[13px] font-medium text-tg-text hover:bg-tg-hover disabled:opacity-60 transition"
+                    >
+                      {loadingMore ? 'Загрузка...' : 'Загрузить ещё'}
+                    </button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>

@@ -2887,6 +2887,73 @@ def delete_comment(comment_id: int, user=Depends(get_current_user)):
         conn.close()
 
 
+@app.get("/api/posts/{post_id}")
+def get_post(post_id: int, user=Depends(get_current_user)):
+    _assert_db_id(post_id, detail="Публикация не найдена")
+    with db_conn() as conn:
+        row = conn.execute("SELECT * FROM posts WHERE id=?", (post_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Публикация не найдена")
+        if row["user_id"] != user["id"] and _is_blocked(conn, user["id"], row["user_id"]):
+            raise HTTPException(status_code=403, detail="Публикация недоступна")
+        return {"post": _enrich_post(conn, row, user["id"])}
+
+
+class UpdatePostReq(BaseModel):
+    caption: Optional[str] = None
+    location: Optional[str] = None
+
+
+@app.patch("/api/posts/{post_id}")
+async def update_post(post_id: int, req: UpdatePostReq, user=Depends(get_current_user)):
+    _assert_db_id(post_id, detail="Публикация не найдена")
+    with db_conn() as conn:
+        row = conn.execute("SELECT * FROM posts WHERE id=?", (post_id,)).fetchone()
+        if not row:
+            raise HTTPException(status_code=404, detail="Публикация не найдена")
+        if row["user_id"] != user["id"]:
+            raise HTTPException(status_code=403, detail="Можно редактировать только свои публикации")
+        new_caption = row["caption"] if req.caption is None else req.caption.strip()[:2200]
+        new_location = row["location"] if req.location is None else req.location.strip()[:80]
+        conn.execute(
+            "UPDATE posts SET caption=?, location=? WHERE id=?",
+            (new_caption, new_location, post_id),
+        )
+        conn.commit()
+        updated = conn.execute("SELECT * FROM posts WHERE id=?", (post_id,)).fetchone()
+        post_data = _enrich_post(conn, updated, user["id"])
+    await hub.broadcast_all({"type": "post:updated", "post": _sanitize_broadcast(post_data)})
+    return {"post": post_data}
+
+
+class CreateReportReq(BaseModel):
+    target_type: str
+    target_id: int
+    reason: str
+    details: str = ""
+
+
+@app.post("/api/reports")
+def create_report(req: CreateReportReq, user=Depends(get_current_user)):
+    _check_user_rate(user["id"], "report", limit=20)
+    ttype = (req.target_type or "").strip().lower()
+    if ttype not in {"user", "post", "comment", "message", "story", "chat"}:
+        raise HTTPException(status_code=400, detail="Некорректный тип жалобы")
+    _assert_db_id(req.target_id, status_code=400, detail="Некорректный объект жалобы")
+    reason = (req.reason or "").strip()[:80]
+    if not reason:
+        raise HTTPException(status_code=400, detail="Укажите причину жалобы")
+    details = (req.details or "").strip()[:500]
+    now = int(time.time())
+    with db_conn() as conn:
+        conn.execute(
+            "INSERT INTO reports(reporter_id, target_type, target_id, reason, details, created_at) VALUES (?,?,?,?,?,?)",
+            (user["id"], ttype, req.target_id, reason, details, now),
+        )
+        conn.commit()
+    return {"ok": True}
+
+
 @app.delete("/api/posts/{post_id}")
 async def delete_post(post_id: int, user=Depends(get_current_user)):
     conn = get_conn()
@@ -3113,10 +3180,82 @@ def toggle_link_channel_profile(chat_id: int, user=Depends(get_current_user)):
         return {"linked": is_linked, "linked_to_profile": is_linked}
 
 
+class AddChatMemberReq(BaseModel):
+    user_id: int
+
+
+@app.post("/api/chats/{chat_id}/members")
+async def add_chat_member(chat_id: int, req: AddChatMemberReq, user=Depends(get_current_user)):
+    _assert_db_id(chat_id, detail="Чат не найден")
+    _assert_db_id(req.user_id, detail="Пользователь не найден")
+    with db_conn() as conn:
+        ch = conn.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
+        if not ch or ch["type"] == "dm":
+            raise HTTPException(status_code=404, detail="Группа или канал не найдены")
+        mem = _require_chat_member(conn, chat_id, user["id"])
+        if mem["role"] not in {"owner", "admin"}:
+            raise HTTPException(status_code=403, detail="Добавлять участников могут только админы")
+        target = conn.execute("SELECT * FROM users WHERE id=?", (req.user_id,)).fetchone()
+        if not target:
+            raise HTTPException(status_code=404, detail="Пользователь не найден")
+        if _is_blocked(conn, user["id"], req.user_id):
+            raise HTTPException(status_code=403, detail="Нельзя добавить этого пользователя")
+        if not _check_privacy_rule(conn, target, user["id"], "privacy_groups"):
+            raise HTTPException(status_code=403, detail="Пользователь ограничил приглашения в группы")
+        exists = conn.execute(
+            "SELECT 1 FROM chat_members WHERE chat_id=? AND user_id=?",
+            (chat_id, req.user_id),
+        ).fetchone()
+        if exists:
+            raise HTTPException(status_code=400, detail="Пользователь уже в чате")
+        max_mid = conn.execute("SELECT COALESCE(MAX(id), 0) FROM messages WHERE chat_id=?", (chat_id,)).fetchone()[0]
+        conn.execute(
+            "INSERT INTO chat_members(chat_id, user_id, role, last_read_msg_id, joined_at) VALUES (?,?,'member',?,?)",
+            (chat_id, req.user_id, max_mid, int(time.time())),
+        )
+        conn.commit()
+        member_ids = _chat_member_ids(conn, chat_id)
+        chat_data = _enrich_chat(conn, ch, user["id"])
+    await hub.send_to_users([req.user_id], {"type": "chat:created", "chat_id": chat_id})
+    await hub.send_to_users(member_ids, {"type": "chat:updated", "chat_id": chat_id})
+    return {"chat": chat_data}
+
+
+@app.delete("/api/chats/{chat_id}/members/{member_id}")
+async def remove_chat_member(chat_id: int, member_id: int, user=Depends(get_current_user)):
+    _assert_db_id(chat_id, detail="Чат не найден")
+    _assert_db_id(member_id, detail="Пользователь не найден")
+    with db_conn() as conn:
+        ch = conn.execute("SELECT * FROM chats WHERE id=?", (chat_id,)).fetchone()
+        if not ch or ch["type"] == "dm":
+            raise HTTPException(status_code=404, detail="Группа или канал не найдены")
+        mem = _require_chat_member(conn, chat_id, user["id"])
+        if mem["role"] not in {"owner", "admin"}:
+            raise HTTPException(status_code=403, detail="Удалять участников могут только админы")
+        target_mem = conn.execute(
+            "SELECT role FROM chat_members WHERE chat_id=? AND user_id=?",
+            (chat_id, member_id),
+        ).fetchone()
+        if not target_mem:
+            raise HTTPException(status_code=404, detail="Участник не найден")
+        if target_mem["role"] == "owner":
+            raise HTTPException(status_code=403, detail="Нельзя удалить владельца")
+        if target_mem["role"] == "admin" and mem["role"] != "owner":
+            raise HTTPException(status_code=403, detail="Удалять админов может только владелец")
+        notify_ids = _chat_member_ids(conn, chat_id)
+        conn.execute("DELETE FROM chat_members WHERE chat_id=? AND user_id=?", (chat_id, member_id))
+        conn.commit()
+        chat_data = _enrich_chat(conn, ch, user["id"])
+    await hub.send_to_users(notify_ids, {"type": "chat:member_left", "chat_id": chat_id, "user_id": member_id})
+    return {"chat": chat_data}
+
+
 class ChatUpdateReq(BaseModel):
     theme: Optional[str] = None
     pinned: Optional[bool] = None
     muted: Optional[bool] = None
+    title: Optional[str] = None
+    description: Optional[str] = None
 
 
 @app.patch("/api/chats/{chat_id}")
@@ -3124,11 +3263,25 @@ async def update_chat(chat_id: int, req: ChatUpdateReq, user=Depends(get_current
     _assert_db_id(chat_id, detail="Чат не найден")
     theme_event = None
     self_event = None
+    meta_event = None
     with db_conn() as conn:
         ch = conn.execute("SELECT type FROM chats WHERE id=?", (chat_id,)).fetchone()
         if not ch:
             raise HTTPException(status_code=404, detail="Чат не найден")
         mem = _require_chat_member(conn, chat_id, user["id"])
+        if req.title is not None or req.description is not None:
+            if ch["type"] not in {"channel", "group"}:
+                raise HTTPException(status_code=400, detail="Название можно менять только у групп и каналов")
+            if mem["role"] not in {"owner", "admin"}:
+                raise HTTPException(status_code=403, detail="Редактировать группу или канал могут только админы")
+            if req.title is not None:
+                clean_title = req.title.strip()[:60]
+                if not clean_title:
+                    raise HTTPException(status_code=400, detail="Введите название")
+                conn.execute("UPDATE chats SET title=? WHERE id=?", (clean_title, chat_id))
+            if req.description is not None:
+                conn.execute("UPDATE chats SET description=? WHERE id=?", (req.description.strip()[:200], chat_id))
+            meta_event = (_chat_member_ids(conn, chat_id), {"type": "chat:updated", "chat_id": chat_id})
         if req.theme is not None:
             if req.theme not in {"obsidian", "neon", "aurora", "sunset"}:
                 raise HTTPException(status_code=400, detail="Неизвестная тема чата")
@@ -3150,6 +3303,8 @@ async def update_chat(chat_id: int, req: ChatUpdateReq, user=Depends(get_current
                 self_event = {"type": "chat:updated", "chat_id": chat_id}
             self_event["muted"] = bool(req.muted)
         conn.commit()
+    if meta_event:
+        await hub.send_to_users(meta_event[0], meta_event[1])
     if theme_event:
         await hub.send_to_users(theme_event[0], theme_event[1])
     if self_event:
