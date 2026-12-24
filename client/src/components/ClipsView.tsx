@@ -455,14 +455,14 @@ export const ClipsView: React.FC<Props> = ({
                     <button
                       type="button"
                       onClick={() => onShareToChat(clip)}
-                      aria-label="Отправить в чат"
-                      title="Отправить в чат"
+                      aria-label="Поделиться"
+                      title="Поделиться"
                       className="flex flex-col items-center gap-1"
                     >
                       <div className="w-11 h-11 rounded-full glass-dark-pill-flat hover:bg-white/15 flex items-center justify-center">
                         <Send className="w-5 h-5 text-white" strokeWidth={1.8} />
                       </div>
-                      <span className="text-[11px] font-medium drop-shadow">В чат</span>
+                      <span className="text-[11px] font-medium drop-shadow">Поделиться</span>
                     </button>
 
                     <button

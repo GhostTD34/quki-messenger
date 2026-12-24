@@ -2,18 +2,24 @@ import React, { useEffect, useRef, useState } from 'react';
 import {
   BadgeCheck,
   Bell,
+  Check,
+  ChevronLeft,
+  ChevronRight,
   Clapperboard,
   Heart,
   Image as ImageIcon,
+  Link2,
   Megaphone,
   MessageCircle,
   MessageSquarePlus,
   Send,
+  Share2,
   Sparkles,
   Star,
   Trash2,
   UserPlus,
   Users,
+  X,
 } from 'lucide-react';
 import { SearchInput, Select, Switch } from '../ui';
 import { api } from '../../lib/api';
@@ -590,7 +596,7 @@ export const NoteModal: React.FC<{
   );
 };
 
-/* ==================== COMMENTS MODAL / NON-BLOCKING QUKIS DRAWER ==================== */
+/* ==================== COMMENTS MODAL / SIDE-BY-SIDE POST + COMMENTS ==================== */
 export const CommentsModal: React.FC<{
   post: Post;
   meId?: number;
@@ -605,6 +611,31 @@ export const CommentsModal: React.FC<{
   const [loadError, setLoadError] = useState(false);
   const [text, setText] = useState('');
   const [busy, setBusy] = useState(false);
+  const [slideIdx, setSlideIdx] = useState(0);
+
+  const mediaList =
+    post.media_items && post.media_items.length > 0
+      ? post.media_items
+      : [{ url: post.media_url, type: post.media_type }];
+  const activeMedia = mediaList[Math.min(slideIdx, mediaList.length - 1)] || {
+    url: post.media_url,
+    type: post.media_type,
+  };
+
+  useEffect(() => {
+    setSlideIdx(0);
+  }, [post.id]);
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        e.stopImmediatePropagation();
+        onClose();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [onClose]);
 
   useEffect(() => {
     let cancelled = false;
@@ -644,89 +675,260 @@ export const CommentsModal: React.FC<{
     }
   };
 
-  return (
-    <ModalShell title="Комментарии" onClose={onClose} drawer={drawer} zIndex="z-[55]">
-      <div className="space-y-3">
-        {loading ? (
-          <div className="py-8 text-center text-[13px] text-tg-muted">Загрузка...</div>
-        ) : loadError ? (
-          <div className="py-8 text-center text-[13px] text-rose-500">Не удалось загрузить комментарии</div>
-        ) : comments.length === 0 ? (
-          <div className="py-8 text-center text-[13px] text-tg-muted">Пока нет комментариев</div>
-        ) : (
-          comments.map((c) => (
-            <div key={c.id} className="flex items-start gap-2.5">
+  const renderCommentsList = () => (
+    <div className="space-y-3">
+      {loading ? (
+        <div className="py-8 text-center text-[13px] text-tg-muted">Загрузка...</div>
+      ) : loadError ? (
+        <div className="py-8 text-center text-[13px] text-rose-500">Не удалось загрузить комментарии</div>
+      ) : comments.length === 0 ? (
+        <div className="py-8 text-center text-[13px] text-tg-muted">Пока нет комментариев</div>
+      ) : (
+        comments.map((c) => (
+          <div key={c.id} className="flex items-start gap-2.5">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenProfile(c.author.username);
+              }}
+              className="rounded-full overflow-hidden shrink-0 mt-0.5"
+            >
+              <img src={c.author.avatar_url} alt="" className="w-7 h-7 object-cover" />
+            </button>
+            <div className="flex-1 min-w-0 text-[13px]">
               <button
                 type="button"
                 onClick={() => {
                   onClose();
                   onOpenProfile(c.author.username);
                 }}
-                className="rounded-full overflow-hidden shrink-0 mt-0.5"
+                className="font-semibold text-tg-text hover:opacity-80 mr-1.5"
               >
-                <img src={c.author.avatar_url} alt="" className="w-7 h-7 object-cover" />
+                {c.author.username}
               </button>
-              <div className="flex-1 min-w-0 text-[13px]">
-                <button
-                  type="button"
-                  onClick={() => {
-                    onClose();
-                    onOpenProfile(c.author.username);
-                  }}
-                  className="font-semibold text-tg-text hover:opacity-80 mr-1.5"
-                >
-                  {c.author.username}
-                </button>
-                <span className="text-tg-text/95">{c.text}</span>
-                <div className="text-[11px] text-tg-subtle mt-0.5">{formatRelative(c.created_at)}</div>
+              <span className="text-tg-text/95">{c.text}</span>
+              <div className="text-[11px] text-tg-subtle mt-0.5">{formatRelative(c.created_at)}</div>
+            </div>
+            {meId && (c.author.id === meId || post.user_id === meId) && (
+              <button
+                type="button"
+                aria-label="Удалить комментарий"
+                onClick={async () => {
+                  try {
+                    const res = await api<{ comments_count: number }>(`/api/comments/${c.id}`, {
+                      method: 'DELETE',
+                    });
+                    setComments((prev) => prev.filter((x) => x.id !== c.id));
+                    onCountChange(res.comments_count);
+                  } catch (err: any) {
+                    onToast(err.message);
+                  }
+                }}
+                className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-rose-500 hover:bg-tg-hover shrink-0"
+              >
+                <Trash2 className="w-3.5 h-3.5" />
+              </button>
+            )}
+          </div>
+        ))
+      )}
+    </div>
+  );
+
+  const renderForm = () => (
+    <form
+      onSubmit={submit}
+      className="flex items-center gap-2 pt-2.5 border-t border-tg-border/60 shrink-0"
+    >
+      <input
+        value={text}
+        aria-label="Написать комментарий"
+        onChange={(e) => setText(e.target.value)}
+        placeholder="Комментарий..."
+        className="flex-1 h-9 px-3 rounded-xl glass-input text-[13px] text-tg-text focus:outline-none"
+      />
+      <button
+        type="submit"
+        disabled={busy || !text.trim()}
+        aria-label="Отправить"
+        className="w-9 h-9 rounded-xl glass-btn-accent hover:brightness-105 flex items-center justify-center shrink-0 disabled:opacity-50"
+      >
+        <Send className="w-4 h-4" />
+      </button>
+    </form>
+  );
+
+  // Qukis mode: crisp unblurred drawer keeping playing clip clearly visible above
+  if (drawer) {
+    return (
+      <ModalShell title={`Комментарии (${comments.length || post.comments_count})`} onClose={onClose} drawer zIndex="z-[55]">
+        {renderCommentsList()}
+        {renderForm()}
+      </ModalShell>
+    );
+  }
+
+  // Feed / Profile / Explore mode: side-by-side post media + comments on desktop, preview strip + comments on mobile
+  return (
+    <div
+      role="dialog"
+      aria-modal="true"
+      aria-label="Комментарии"
+      className="fixed inset-0 z-[55] flex items-end sm:items-center justify-center bg-black/60 backdrop-blur-sm p-0 sm:p-4"
+      onClick={(e) => e.target === e.currentTarget && onClose()}
+    >
+      <div className="w-full max-w-[920px] h-[90dvh] sm:h-[min(86dvh,700px)] rounded-t-3xl sm:rounded-3xl glass-modal overflow-hidden flex flex-col md:grid md:grid-cols-[minmax(0,1.08fr)_minmax(340px,1fr)] pb-[env(safe-area-inset-bottom)] sm:pb-0">
+        {/* Desktop left panel: Full Post Media */}
+        <div className="hidden md:flex relative bg-black items-center justify-center overflow-hidden">
+          {activeMedia.type === 'video' ? (
+            <video
+              src={activeMedia.url}
+              controls
+              playsInline
+              className="w-full h-full object-contain bg-black"
+            />
+          ) : (
+            <img
+              src={activeMedia.url}
+              alt={post.caption || 'Публикация'}
+              className="w-full h-full object-contain bg-black"
+            />
+          )}
+
+          {mediaList.length > 1 && (
+            <>
+              <button
+                type="button"
+                aria-label="Предыдущий слайд"
+                onClick={() => setSlideIdx((i) => (i > 0 ? i - 1 : mediaList.length - 1))}
+                className="absolute left-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center"
+              >
+                <ChevronLeft className="w-5 h-5" />
+              </button>
+              <button
+                type="button"
+                aria-label="Следующий слайд"
+                onClick={() => setSlideIdx((i) => (i < mediaList.length - 1 ? i + 1 : 0))}
+                className="absolute right-3 top-1/2 -translate-y-1/2 w-8 h-8 rounded-full bg-black/55 hover:bg-black/75 text-white flex items-center justify-center"
+              >
+                <ChevronRight className="w-5 h-5" />
+              </button>
+              <div className="absolute bottom-3 left-1/2 -translate-x-1/2 flex gap-1.5 px-2 py-1 rounded-full bg-black/45">
+                {mediaList.map((_, i) => (
+                  <span
+                    key={i}
+                    className={`w-1.5 h-1.5 rounded-full ${
+                      i === slideIdx ? 'bg-white' : 'bg-white/40'
+                    }`}
+                  />
+                ))}
               </div>
-              {meId && (c.author.id === meId || post.user_id === meId) && (
-                <button
-                  type="button"
-                  aria-label="Удалить комментарий"
-                  onClick={async () => {
-                    try {
-                      const res = await api<{ comments_count: number }>(`/api/comments/${c.id}`, {
-                        method: 'DELETE',
-                      });
-                      setComments((prev) => prev.filter((x) => x.id !== c.id));
-                      onCountChange(res.comments_count);
-                    } catch (err: any) {
-                      onToast(err.message);
-                    }
-                  }}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-rose-500 hover:bg-tg-hover shrink-0"
-                >
-                  <Trash2 className="w-3.5 h-3.5" />
-                </button>
+            </>
+          )}
+        </div>
+
+        {/* Right panel (full view on mobile): Header + Post preview + Comments + Form */}
+        <div className="flex-1 min-h-0 flex flex-col">
+          {/* Header with author */}
+          <div className="h-12 px-4 border-b border-tg-border/60 flex items-center justify-between gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenProfile(post.author.username);
+              }}
+              className="flex items-center gap-2.5 min-w-0 hover:opacity-80"
+            >
+              <img
+                src={post.author.avatar_url}
+                alt=""
+                className="w-7 h-7 rounded-full object-cover shrink-0"
+              />
+              <span className="text-[14px] font-semibold text-tg-text truncate">
+                @{post.author.username}
+              </span>
+              {post.author.is_verified && (
+                <BadgeCheck className="w-3.5 h-3.5 text-tg-accent shrink-0" />
+              )}
+            </button>
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Закрыть"
+              className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          {/* Mobile compact content preview so user sees what they are commenting on */}
+          <div className="md:hidden px-4 py-2.5 border-b border-tg-border/60 flex items-center gap-3 shrink-0 bg-tg-surface/50">
+            <div className="w-14 h-14 rounded-xl overflow-hidden bg-black shrink-0">
+              {activeMedia.type === 'video' ? (
+                <video
+                  src={activeMedia.url}
+                  muted
+                  playsInline
+                  preload="metadata"
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <img
+                  src={activeMedia.url}
+                  alt=""
+                  className="w-full h-full object-cover"
+                />
               )}
             </div>
-          ))
-        )}
-      </div>
+            <div className="min-w-0 flex-1">
+              <div className="text-[12.5px] font-semibold text-tg-text truncate">
+                {post.author.display_name}
+              </div>
+              <div className="text-[12px] text-tg-muted line-clamp-2 leading-snug">
+                {post.caption || 'Публикация'}
+              </div>
+            </div>
+          </div>
 
-      <form onSubmit={submit} className="flex items-center gap-2 pt-2 border-t border-black/5 dark:border-white/10">
-        <input
-          value={text}
-          aria-label="Написать комментарий"
-          onChange={(e) => setText(e.target.value)}
-          placeholder="Комментарий..."
-          className="flex-1 h-9 px-3 rounded-xl glass-input text-[13px] text-tg-text focus:outline-none"
-        />
-        <button
-          type="submit"
-          disabled={busy || !text.trim()}
-          aria-label="Отправить"
-          className="w-9 h-9 rounded-xl glass-btn-accent hover:brightness-105 flex items-center justify-center shrink-0 disabled:opacity-50"
-        >
-          <Send className="w-4 h-4" />
-        </button>
-      </form>
-    </ModalShell>
+          {/* Scrollable caption + comments */}
+          <div className="flex-1 min-h-0 overflow-y-auto px-4 py-3 space-y-4">
+            {post.caption && (
+              <div className="hidden md:flex items-start gap-2.5 pb-3 border-b border-tg-border/60">
+                <img
+                  src={post.author.avatar_url}
+                  alt=""
+                  className="w-7 h-7 rounded-full object-cover shrink-0 mt-0.5"
+                />
+                <div className="text-[13px] min-w-0">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onOpenProfile(post.author.username);
+                    }}
+                    className="font-semibold text-tg-text hover:opacity-80 mr-1.5"
+                  >
+                    {post.author.username}
+                  </button>
+                  <span className="text-tg-text/95">{post.caption}</span>
+                  <div className="text-[11px] text-tg-subtle mt-0.5">
+                    {formatRelative(post.created_at)}
+                  </div>
+                </div>
+              </div>
+            )}
+            {renderCommentsList()}
+          </div>
+
+          <div className="px-4 pb-3 shrink-0">{renderForm()}</div>
+        </div>
+      </div>
+    </div>
   );
 };
 
-/* ==================== SHARE POST TO CHAT ==================== */
+/* ==================== SHARE POST TO CHAT (WITH PREVIEW, NOTE, MULTI-SEND & LINK) ==================== */
 export const SharePostModal: React.FC<{
   post: Post;
   chats: Chat[];
@@ -735,7 +937,11 @@ export const SharePostModal: React.FC<{
   onToast: (m: string) => void;
 }> = ({ post, chats, onClose, onSent, onToast }) => {
   const [query, setQuery] = useState('');
+  const [note, setNote] = useState('');
   const [busyId, setBusyId] = useState<number | null>(null);
+  const [sentIds, setSentIds] = useState<Set<number>>(new Set());
+  const [copied, setCopied] = useState(false);
+
   const sendable = chats.filter((c) => !(c.type === 'channel' && !['owner', 'admin'].includes(c.role)));
   const sq = query.trim().toLowerCase();
   const filteredSendable = sq
@@ -746,16 +952,47 @@ export const SharePostModal: React.FC<{
       )
     : sendable;
 
+  const shareUrl = `${window.location.origin}/u/${encodeURIComponent(post.author.username)}`;
+
+  const copyLink = async () => {
+    try {
+      await navigator.clipboard.writeText(shareUrl);
+      setCopied(true);
+      onToast('Ссылка скопирована');
+      window.setTimeout(() => setCopied(false), 1800);
+    } catch {
+      onToast('Не удалось скопировать ссылку');
+    }
+  };
+
+  const nativeShare = async () => {
+    if (typeof navigator !== 'undefined' && navigator.share) {
+      try {
+        await navigator.share({
+          title: `Публикация @${post.author.username} в Quki`,
+          text: post.caption || `Посмотри пост @${post.author.username} в Quki`,
+          url: shareUrl,
+        });
+      } catch {}
+      return;
+    }
+    await copyLink();
+  };
+
   const sendTo = async (c: Chat) => {
-    if (busyId !== null) return;
+    if (busyId !== null || sentIds.has(c.id)) return;
     setBusyId(c.id);
     const fd = new FormData();
     fd.append('kind', 'shared_post');
     fd.append('shared_post_id', String(post.id));
-    fd.append('text', '');
+    fd.append('text', note.trim());
     try {
       await api(`/api/chats/${c.id}/messages`, { method: 'POST', body: fd });
-      onClose();
+      setSentIds((prev) => {
+        const next = new Set(prev);
+        next.add(c.id);
+        return next;
+      });
       onSent(c.title);
     } catch (err: any) {
       onToast(err.message);
@@ -765,11 +1002,64 @@ export const SharePostModal: React.FC<{
   };
 
   return (
-    <ModalShell title="Отправить в чат" onClose={onClose} zIndex="z-[55]">
+    <ModalShell title="Поделиться" onClose={onClose} zIndex="z-[55]">
+      {/* Post preview */}
+      <div className="flex items-center gap-3 p-2.5 rounded-2xl glass-card">
+        <div className="w-12 h-12 rounded-xl overflow-hidden bg-black shrink-0">
+          {post.media_type === 'video' ? (
+            <video
+              src={post.media_url}
+              muted
+              playsInline
+              preload="metadata"
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <img src={post.media_url} alt="" className="w-full h-full object-cover" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1">
+          <div className="text-[13px] font-semibold text-tg-text truncate">
+            @{post.author.username}
+          </div>
+          <div className="text-[12px] text-tg-muted truncate">
+            {post.caption || 'Публикация в Quki'}
+          </div>
+        </div>
+      </div>
+
+      {/* Quick share actions */}
+      <div className="grid grid-cols-2 gap-2">
+        <button
+          type="button"
+          onClick={copyLink}
+          className="h-9 px-3 rounded-xl glass-btn hover:bg-tg-hover text-[12.5px] font-medium text-tg-text flex items-center justify-center gap-1.5 transition-colors"
+        >
+          {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Link2 className="w-3.5 h-3.5 text-tg-muted" />}
+          <span>{copied ? 'Скопировано' : 'Копировать ссылку'}</span>
+        </button>
+        <button
+          type="button"
+          onClick={nativeShare}
+          className="h-9 px-3 rounded-xl glass-btn hover:bg-tg-hover text-[12.5px] font-medium text-tg-text flex items-center justify-center gap-1.5 transition-colors"
+        >
+          <Share2 className="w-3.5 h-3.5 text-tg-muted" />
+          <span>Другие приложения</span>
+        </button>
+      </div>
+
       {sendable.length === 0 ? (
-        <div className="py-8 text-center text-[13px] text-tg-muted">Нет доступных чатов</div>
+        <div className="py-6 text-center text-[13px] text-tg-muted">Нет доступных чатов</div>
       ) : (
         <>
+          <input
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="Добавить сообщение..."
+            maxLength={280}
+            className="w-full h-9 px-3 rounded-xl glass-input text-[13px] text-tg-text placeholder:text-tg-subtle focus:outline-none"
+          />
+
           <SearchInput
             value={query}
             onChange={setQuery}
@@ -777,19 +1067,20 @@ export const SharePostModal: React.FC<{
             ariaLabel="Поиск чата для отправки"
           />
           {filteredSendable.length === 0 ? (
-            <div className="py-6 text-center text-[13px] text-tg-muted">Ничего не найдено</div>
+            <div className="py-5 text-center text-[13px] text-tg-muted">Ничего не найдено</div>
           ) : (
-            <div className="space-y-1 max-h-[300px] overflow-y-auto">
+            <div className="space-y-1 max-h-[240px] overflow-y-auto">
               {filteredSendable.map((c) => {
                 const isCustomAv =
                   c.type === 'dm' || (c.avatar_url && !c.avatar_url.includes('quki-logo'));
+                const isSent = sentIds.has(c.id);
                 return (
                   <button
                     key={c.id}
                     type="button"
-                    disabled={busyId !== null}
+                    disabled={busyId !== null || isSent}
                     onClick={() => sendTo(c)}
-                    className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-tg-hover text-left transition-colors disabled:opacity-60"
+                    className="w-full flex items-center justify-between p-2 rounded-xl hover:bg-tg-hover text-left transition-colors disabled:opacity-80"
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
                       {isCustomAv ? (
@@ -810,13 +1101,37 @@ export const SharePostModal: React.FC<{
                         </div>
                       </div>
                     </div>
-                    <span className="h-7 px-3 rounded-lg glass-btn-accent text-[12px] font-medium flex items-center">
-                      {busyId === c.id ? '...' : 'Отправить'}
+                    <span
+                      className={`h-7 px-3 rounded-lg text-[12px] font-medium flex items-center gap-1 shrink-0 ${
+                        isSent
+                          ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
+                          : 'glass-btn-accent'
+                      }`}
+                    >
+                      {isSent ? (
+                        <>
+                          <Check className="w-3.5 h-3.5" /> Отправлено
+                        </>
+                      ) : busyId === c.id ? (
+                        '...'
+                      ) : (
+                        'Отправить'
+                      )}
                     </span>
                   </button>
                 );
               })}
             </div>
+          )}
+
+          {sentIds.size > 0 && (
+            <button
+              type="button"
+              onClick={onClose}
+              className="w-full h-9 rounded-xl glass-btn text-[13px] font-medium text-tg-text hover:bg-tg-hover"
+            >
+              Готово ({sentIds.size})
+            </button>
           )}
         </>
       )}

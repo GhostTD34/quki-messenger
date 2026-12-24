@@ -49,14 +49,14 @@ export const ModalShell: React.FC<ModalShellProps> = ({
       aria-label={title}
       className={`fixed inset-0 ${zIndex} flex justify-center ${
         drawer
-          ? 'bg-black/30 backdrop-blur-sm items-end p-0 sm:px-4'
+          ? 'bg-black/20 items-end p-0 sm:px-4'
           : 'bg-black/55 backdrop-blur-md items-end sm:items-center p-0 sm:p-4'
       }`}
       onClick={(e) => e.target === e.currentTarget && onClose()}
     >
       <div
         className={`w-full ${maxWidth} ${
-          drawer ? 'max-h-[62dvh] rounded-t-3xl' : 'max-h-[90dvh] rounded-t-3xl sm:rounded-3xl'
+          drawer ? 'max-h-[55dvh] rounded-t-3xl' : 'max-h-[90dvh] rounded-t-3xl sm:rounded-3xl'
         } glass-modal flex flex-col overflow-hidden pb-[env(safe-area-inset-bottom)]`}
       >
         <div className="h-12 px-4 border-b border-black/5 dark:border-white/10 flex items-center justify-between shrink-0">

@@ -3,6 +3,8 @@ import {
   BadgeCheck,
   Bell,
   Bookmark,
+  Check,
+  ChevronDown,
   ChevronLeft,
   ChevronRight,
   Heart,
@@ -19,7 +21,7 @@ import { formatRelative, ruPlural } from '../lib/format';
 import { RichText } from '../lib/richText';
 import type { Note, Post, StoryGroup, User } from '../types';
 import { StoriesStrip } from './StoriesStrip';
-import { PageHeader, SectionLabel, SegmentedTabs } from './ui';
+import { PageHeader, SectionLabel } from './ui';
 
 interface PostCardProps {
   me: User;
@@ -519,7 +521,27 @@ export const FeedView: React.FC<FeedProps> = ({
   onInspectNote,
   onToast,
 }) => {
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
+  const modeMenuRef = useRef<HTMLDivElement>(null);
   const suggested = users.filter((u) => u.id !== me.id).slice(0, 5);
+
+  useEffect(() => {
+    if (!modeMenuOpen) return;
+    const onDown = (e: MouseEvent) => {
+      if (modeMenuRef.current && !modeMenuRef.current.contains(e.target as Node)) {
+        setModeMenuOpen(false);
+      }
+    };
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setModeMenuOpen(false);
+    };
+    document.addEventListener('mousedown', onDown);
+    document.addEventListener('keydown', onKey);
+    return () => {
+      document.removeEventListener('mousedown', onDown);
+      document.removeEventListener('keydown', onKey);
+    };
+  }, [modeMenuOpen]);
 
   const followUser = async (u: User) => {
     try {
@@ -532,16 +554,61 @@ export const FeedView: React.FC<FeedProps> = ({
 
   return (
     <section className="flex-1 min-h-0 overflow-y-auto bg-transparent">
-      {/* Unified Frosted Top Header */}
+      {/* Clean Instagram-style Feed Header with compact mode dropdown */}
       <PageHeader maxWidthClass="max-w-[820px]">
-        <SegmentedTabs
-          value={feedMode}
-          onChange={onFeedModeChange}
-          options={[
-            { id: 'feed', label: 'Для вас' },
-            { id: 'following', label: 'Подписки' },
-          ]}
-        />
+        <div ref={modeMenuRef} className="relative flex items-center">
+          <button
+            type="button"
+            onClick={() => setModeMenuOpen((v) => !v)}
+            aria-haspopup="listbox"
+            aria-expanded={modeMenuOpen}
+            className="inline-flex items-center gap-1.5 px-2 py-1 -ml-2 rounded-xl hover:bg-tg-hover transition-colors text-[18px] font-bold tracking-tight text-tg-text"
+          >
+            <span>{feedMode === 'following' ? 'Подписки' : 'Для вас'}</span>
+            <ChevronDown
+              className={`w-4 h-4 text-tg-muted transition-transform ${
+                modeMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
+
+          {modeMenuOpen && (
+            <div
+              role="listbox"
+              aria-label="Выбор ленты"
+              className="absolute left-0 top-full mt-1.5 w-[180px] glass-popover rounded-2xl p-1.5 z-30"
+            >
+              {(
+                [
+                  { id: 'feed', label: 'Для вас' },
+                  { id: 'following', label: 'Подписки' },
+                ] as const
+              ).map((opt) => {
+                const active = feedMode === opt.id;
+                return (
+                  <button
+                    key={opt.id}
+                    type="button"
+                    role="option"
+                    aria-selected={active}
+                    onClick={() => {
+                      onFeedModeChange(opt.id);
+                      setModeMenuOpen(false);
+                    }}
+                    className={`w-full px-3 py-2 rounded-xl text-[13.5px] flex items-center justify-between transition-colors ${
+                      active
+                        ? 'bg-tg-accent/15 text-tg-accent font-semibold'
+                        : 'text-tg-text hover:bg-tg-hover font-medium'
+                    }`}
+                  >
+                    <span>{opt.label}</span>
+                    {active && <Check className="w-4 h-4 shrink-0" />}
+                  </button>
+                );
+              })}
+            </div>
+          )}
+        </div>
 
         <div className="flex items-center gap-2 md:hidden">
           <button
