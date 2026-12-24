@@ -174,7 +174,7 @@ export const ForwardMessageModal: React.FC<{
                         </div>
                       </div>
                     </div>
-                    <span className="h-7 px-3 rounded-lg glass-btn-accent text-[12px] font-medium flex items-center">
+                    <span className="h-7 px-3 rounded-lg glass-btn text-[12px] font-medium text-tg-text flex items-center shrink-0">
                       {busyId === c.id ? '...' : 'Переслать'}
                     </span>
                   </button>
@@ -350,9 +350,9 @@ export const NewChatModal: React.FC<{
       {mode !== 'dm' && (
         <button
           type="button"
-          disabled={busy}
+          disabled={busy || !title.trim()}
           onClick={createGroup}
-          className="w-full h-10 rounded-xl glass-btn-accent hover:brightness-105 font-medium text-[13.5px] disabled:opacity-60"
+          className="w-full h-10 rounded-xl glass-btn-accent hover:brightness-105 font-medium text-[13.5px] disabled:opacity-50"
         >
           Создать
         </button>

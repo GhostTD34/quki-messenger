@@ -225,24 +225,26 @@ export const MinimalPostItem: React.FC<PostCardProps> = ({
                 Подписаться
               </button>
             )}
-          <button
-            type="button"
-            onClick={() => setMenuOpen((v) => !v)}
-            aria-label="Действия с публикацией"
-            className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
-          >
-            <MoreHorizontal className="w-5 h-5" />
-          </button>
+            {(post.author.id === me.id || post.author_following) && (
+              <button
+                type="button"
+                onClick={() => setMenuOpen((v) => !v)}
+                aria-label="Действия с публикацией"
+                className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
+              >
+                <MoreHorizontal className="w-5 h-5" />
+              </button>
+            )}
 
           {menuOpen && (
               <div className="absolute right-0 top-10 z-40 w-48 glass-popover rounded-2xl py-1 overflow-hidden text-[13px]">
-                {post.author.id !== me.id && (
+                {post.author.id !== me.id && post.author_following && (
                   <button
                     type="button"
                     onClick={handleFollow}
                     className="w-full px-3.5 py-2 text-left hover:bg-tg-hover text-tg-text"
                   >
-                    {post.author_following ? 'Отписаться' : 'Подписаться'}
+                    Отписаться
                   </button>
                 )}
                 {post.author.id === me.id && (
@@ -710,22 +712,13 @@ export const FeedView: React.FC<FeedProps> = ({
 
         {/* Desktop Sidebar: Quick Create & Suggestions */}
         <aside className="hidden lg:flex w-[280px] shrink-0 flex-col gap-4 sticky top-[72px] pt-3">
-          <div className="glass-card rounded-3xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5 min-w-0">
-                <img src={me.avatar_url} alt="" className="w-10 h-10 rounded-full object-cover" />
-                <div className="min-w-0">
-                  <div className="text-[13.5px] font-semibold text-tg-text truncate">{me.display_name}</div>
-                  <div className="text-[12px] text-tg-muted truncate">@{me.username}</div>
-                </div>
+          <div className="glass-card rounded-3xl p-4">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <img src={me.avatar_url} alt="" className="w-10 h-10 rounded-full object-cover" />
+              <div className="min-w-0">
+                <div className="text-[13.5px] font-semibold text-tg-text truncate">{me.display_name}</div>
+                <div className="text-[12px] text-tg-muted truncate">@{me.username}</div>
               </div>
-              <button
-                type="button"
-                onClick={onCreatePost}
-                className="h-8 px-3 rounded-xl glass-btn-accent text-[12px] font-medium shrink-0"
-              >
-                + Пост
-              </button>
             </div>
           </div>
 

@@ -8,6 +8,7 @@ import {
   Loader2,
   Mail,
   Phone,
+  User as UserIcon,
   X,
   XCircle,
 } from 'lucide-react';
@@ -472,7 +473,9 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
     }
   };
 
-  const showBack = (view === 'register' && regStep !== 'phone') || view === 'forgot';
+  const showBack =
+    (view === 'register' && regStep !== 'phone') ||
+    (view === 'forgot' && forgotStep !== 'identify');
 
   const regStepIndex = REG_STEPS.indexOf(regStep);
 
@@ -617,7 +620,7 @@ export const AuthScreen: React.FC<Props> = ({ onAuthenticated, onToast }) => {
           {view === 'login' && (
             <form onSubmit={handleLoginSubmit} noValidate className="space-y-3">
               <div className="relative">
-                <Phone className="w-4 h-4 text-tg-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                <UserIcon className="w-4 h-4 text-tg-subtle absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
                 <input
                   type="text"
                   placeholder="Телефон, почта или @username"

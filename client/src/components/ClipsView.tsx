@@ -248,9 +248,9 @@ export const ClipsView: React.FC<Props> = ({
         </div>
       </header>
 
-      {/* Desktop Up/Down Nav Controls */}
+      {/* Desktop Up/Down Nav Controls anchored near the clip */}
       {clips.length > 1 && (
-        <div className="hidden md:flex flex-col gap-2 absolute right-6 top-1/2 -translate-y-1/2 z-20">
+        <div className="hidden md:flex flex-col gap-2 absolute left-[calc(50%+min(26vh,230px)+20px)] top-1/2 -translate-y-1/2 z-20">
           <button
             type="button"
             disabled={activeIdx === 0}
@@ -457,12 +457,9 @@ export const ClipsView: React.FC<Props> = ({
                       onClick={() => onShareToChat(clip)}
                       aria-label="Поделиться"
                       title="Поделиться"
-                      className="flex flex-col items-center gap-1"
+                      className="w-11 h-11 rounded-full glass-dark-pill-flat hover:bg-white/15 flex items-center justify-center transition-transform active:scale-90"
                     >
-                      <div className="w-11 h-11 rounded-full glass-dark-pill-flat hover:bg-white/15 flex items-center justify-center">
-                        <Send className="w-5 h-5 text-white" strokeWidth={1.8} />
-                      </div>
-                      <span className="text-[11px] font-medium drop-shadow">Поделиться</span>
+                      <Send className="w-5 h-5 text-white" strokeWidth={1.8} />
                     </button>
 
                     <button

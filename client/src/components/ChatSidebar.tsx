@@ -108,16 +108,6 @@ export const ChatSidebar = React.memo<Props>(({
 
           <button
             type="button"
-            onClick={onOpenSaved}
-            aria-label="Избранное"
-            title="Избранное (Сохранённые сообщения)"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-accent hover:bg-tg-hover transition-colors shrink-0"
-          >
-            <Bookmark className="w-[18px] h-[18px]" />
-          </button>
-
-          <button
-            type="button"
             onClick={onNewChat}
             aria-label="Новый чат"
             title="Новый чат / Группа / Канал"
@@ -150,14 +140,26 @@ export const ChatSidebar = React.memo<Props>(({
             <div className="w-11 h-11 rounded-2xl glass-btn mx-auto flex items-center justify-center text-tg-muted">
               <MessageCirclePlus className="w-5 h-5" />
             </div>
-            <div className="text-[13.5px] font-medium text-tg-text">Чаты не найдены</div>
-            <button
-              type="button"
-              onClick={onNewChat}
-              className="h-8 px-3.5 rounded-xl glass-btn-accent text-[12.5px] font-medium"
-            >
-              Начать диалог
-            </button>
+            <div className="text-[13.5px] font-medium text-tg-text">
+              {search.trim() ? 'Ничего не найдено' : 'Чаты не найдены'}
+            </div>
+            {search.trim() ? (
+              <button
+                type="button"
+                onClick={() => onSearchChange('')}
+                className="h-8 px-3.5 rounded-xl glass-btn text-[12.5px] font-medium text-tg-text hover:bg-tg-hover"
+              >
+                Очистить поиск
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={onNewChat}
+                className="h-8 px-3.5 rounded-xl glass-btn-accent text-[12.5px] font-medium"
+              >
+                Начать диалог
+              </button>
+            )}
           </div>
         ) : (
           filtered.map((chat) => {

@@ -586,7 +586,7 @@ export const NoteModal: React.FC<{
             type="button"
             disabled={busy}
             onClick={remove}
-            className="h-10 px-4 rounded-xl glass-btn text-[13.5px] text-tg-muted hover:text-tg-text disabled:opacity-60"
+            className="h-10 px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/20 text-[13.5px] font-medium text-rose-600 dark:text-rose-400 disabled:opacity-60"
           >
             Удалить
           </button>
@@ -1028,8 +1028,8 @@ export const SharePostModal: React.FC<{
         </div>
       </div>
 
-      {/* Quick share actions */}
-      <div className="grid grid-cols-2 gap-2">
+      {/* Quick share actions (show native share only when supported by browser) */}
+      <div className={typeof navigator !== 'undefined' && typeof navigator.share === 'function' ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1'}>
         <button
           type="button"
           onClick={copyLink}
@@ -1038,14 +1038,16 @@ export const SharePostModal: React.FC<{
           {copied ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Link2 className="w-3.5 h-3.5 text-tg-muted" />}
           <span>{copied ? 'Скопировано' : 'Копировать ссылку'}</span>
         </button>
-        <button
-          type="button"
-          onClick={nativeShare}
-          className="h-9 px-3 rounded-xl glass-btn hover:bg-tg-hover text-[12.5px] font-medium text-tg-text flex items-center justify-center gap-1.5 transition-colors"
-        >
-          <Share2 className="w-3.5 h-3.5 text-tg-muted" />
-          <span>Другие приложения</span>
-        </button>
+        {typeof navigator !== 'undefined' && typeof navigator.share === 'function' && (
+          <button
+            type="button"
+            onClick={nativeShare}
+            className="h-9 px-3 rounded-xl glass-btn hover:bg-tg-hover text-[12.5px] font-medium text-tg-text flex items-center justify-center gap-1.5 transition-colors"
+          >
+            <Share2 className="w-3.5 h-3.5 text-tg-muted" />
+            <span>Другие приложения</span>
+          </button>
+        )}
       </div>
 
       {sendable.length === 0 ? (
@@ -1105,7 +1107,7 @@ export const SharePostModal: React.FC<{
                       className={`h-7 px-3 rounded-lg text-[12px] font-medium flex items-center gap-1 shrink-0 ${
                         isSent
                           ? 'bg-emerald-500/15 text-emerald-600 dark:text-emerald-400'
-                          : 'glass-btn-accent'
+                          : 'glass-btn text-tg-text'
                       }`}
                     >
                       {isSent ? (

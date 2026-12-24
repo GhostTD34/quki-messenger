@@ -46,14 +46,9 @@ export const AppNav = React.memo<Props>(({
         aria-label="Основная навигация"
         className="hidden md:flex w-[72px] shrink-0 h-full glass-sidebar flex-col items-center py-3.5 px-1.5 gap-1.5 z-20 select-none"
       >
-        <button
-          type="button"
-          onClick={() => onSelectTab('chats')}
-          title="Quki — Чаты"
-          className="mb-2 p-1 rounded-2xl hover:scale-105 transition-transform focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-tg-accent"
-        >
+        <div className="mb-2 p-1 rounded-2xl select-none" aria-label="Quki">
           <QukiLogo size={34} className="rounded-xl border border-black/10 dark:border-white/15 shadow-sm" />
-        </button>
+        </div>
 
         {/* 1. Чаты */}
         <button

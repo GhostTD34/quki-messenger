@@ -90,38 +90,61 @@ export const StoriesStrip: React.FC<Props> = ({
         </button>
 
         <div className="relative">
-          <button
-            type="button"
-            onClick={() => (myGroupIdx >= 0 ? onOpenStory(myGroupIdx) : onCreateStory())}
-            aria-label="Ваша сторис"
-            className={`${avatarSize} rounded-full p-[2px] flex items-center justify-center transition-transform active:scale-95 ${
-              myGroup
-                ? myGroup.has_close_friends
-                  ? 'bg-emerald-500'
-                  : myGroup.has_unseen
-                  ? 'ig-ring-unseen'
-                  : 'bg-tg-border'
-                : 'bg-tg-border'
-            }`}
-          >
-            <img
-              src={me.avatar_url}
-              alt=""
-              className={`w-full h-full rounded-full object-cover border-[2px] ${ringBgBorder}`}
-            />
-          </button>
-          <button
-            type="button"
-            onClick={(e) => {
-              e.stopPropagation();
-              onCreateStory();
-            }}
-            aria-label="Добавить сторис"
-            title="Добавить сторис"
-            className={`absolute -bottom-0.5 -right-0.5 w-[18px] h-[18px] rounded-full bg-tg-accent text-white border-2 ${ringBgBorder} flex items-center justify-center hover:brightness-110`}
-          >
-            <Plus className="w-3 h-3 stroke-[2.8]" />
-          </button>
+          {myGroup ? (
+            <>
+              <button
+                type="button"
+                onClick={() => onOpenStory(myGroupIdx)}
+                aria-label="Ваша сторис"
+                className={`${avatarSize} rounded-full p-[2px] flex items-center justify-center transition-transform active:scale-95 ${
+                  myGroup.has_close_friends
+                    ? 'bg-emerald-500'
+                    : myGroup.has_unseen
+                    ? 'ig-ring-unseen'
+                    : 'bg-tg-border'
+                }`}
+              >
+                <img
+                  src={me.avatar_url}
+                  alt=""
+                  className={`w-full h-full rounded-full object-cover border-[2px] ${ringBgBorder}`}
+                />
+              </button>
+              <button
+                type="button"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  onCreateStory();
+                }}
+                aria-label="Добавить сторис"
+                title="Добавить сторис"
+                className={`absolute -bottom-0.5 -right-0.5 w-[18px] h-[18px] rounded-full bg-tg-accent text-white border-2 ${ringBgBorder} flex items-center justify-center hover:brightness-110`}
+              >
+                <Plus className="w-3 h-3 stroke-[2.8]" />
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={onCreateStory}
+              aria-label="Добавить сторис"
+              title="Добавить сторис"
+              className="relative block transition-transform active:scale-95"
+            >
+              <span className={`${avatarSize} rounded-full p-[2px] flex items-center justify-center bg-tg-border`}>
+                <img
+                  src={me.avatar_url}
+                  alt=""
+                  className={`w-full h-full rounded-full object-cover border-[2px] ${ringBgBorder}`}
+                />
+              </span>
+              <span
+                className={`absolute -bottom-0.5 -right-0.5 w-[18px] h-[18px] rounded-full bg-tg-accent text-white border-2 ${ringBgBorder} flex items-center justify-center`}
+              >
+                <Plus className="w-3 h-3 stroke-[2.8]" />
+              </span>
+            </button>
+          )}
         </div>
         <span className="mt-1 text-[11px] text-tg-muted text-center truncate w-full">Вы</span>
       </div>

@@ -187,9 +187,9 @@ export const ExploreView: React.FC<Props> = ({
                       onClick={() => onStartDm(u.id)}
                       aria-label={`Написать ${u.display_name}`}
                       title="Написать"
-                      className="h-8 px-2.5 rounded-xl glass-btn hover:brightness-105 text-[12px] text-tg-text"
+                      className="w-8 h-8 rounded-xl glass-btn hover:bg-tg-hover text-tg-text flex items-center justify-center shrink-0"
                     >
-                      Чат
+                      <MessageCircle className="w-4 h-4" />
                     </button>
                   </div>
                 </div>

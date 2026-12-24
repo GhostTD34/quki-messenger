@@ -1498,6 +1498,16 @@ export const SettingsView: React.FC<Props> = ({
                   )}
                   <button
                     type="button"
+                    onClick={() => {
+                      onUpdatePrefs({ appLockPin: '' });
+                      onToast('Код-пароль отключён');
+                    }}
+                    className="h-8 px-3 rounded-lg bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[12.5px] font-medium"
+                  >
+                    Отключить
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => setPinSetupOpen((v) => !v)}
                     className="h-8 px-3 rounded-lg bg-tg-accent/15 text-tg-accent text-[12.5px] font-medium"
                   >
@@ -1507,7 +1517,7 @@ export const SettingsView: React.FC<Props> = ({
               </div>
 
               {prefs.appLockPin && (
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-2 border-t border-black/[0.06] dark:border-white/[0.06]">
+                <div className="pt-2 border-t border-black/[0.06] dark:border-white/[0.06]">
                   <div className="sm:w-56">
                     <SettingSelect
                       label="Автоблокировка"
@@ -1516,16 +1526,6 @@ export const SettingsView: React.FC<Props> = ({
                       onChange={(v) => onUpdatePrefs({ appLockTimeoutMin: Number(v) })}
                     />
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      onUpdatePrefs({ appLockPin: '' });
-                      onToast('Код-пароль отключён');
-                    }}
-                    className="h-9 px-3 rounded-xl bg-rose-500/15 text-rose-600 dark:text-rose-400 text-[12.5px] font-medium self-start sm:self-end"
-                  >
-                    Отключить PIN
-                  </button>
                 </div>
               )}
 
@@ -1713,9 +1713,9 @@ export const SettingsView: React.FC<Props> = ({
                 </span>
                 <button
                   type="button"
-                  disabled={sessionsBusy}
+                  disabled={sessionsBusy || otherSessionsCount === 0}
                   onClick={handleLogoutOthers}
-                  className="h-8 px-3.5 rounded-lg glass-btn text-[12.5px] font-medium text-rose-600 dark:text-rose-400 hover:brightness-105 disabled:opacity-50"
+                  className="h-8 px-3.5 rounded-lg glass-btn text-[12.5px] font-medium text-rose-600 dark:text-rose-400 hover:brightness-105 disabled:opacity-40"
                 >
                   {sessionsBusy ? 'Завершаю...' : 'Завершить все другие'}
                 </button>
@@ -2251,57 +2251,6 @@ export const SettingsView: React.FC<Props> = ({
             </div>
           </SettingsGroup>
 
-          <SettingsGroup title="Сессия">
-            <div className="px-4 py-3.5 space-y-3">
-              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-3 min-w-0">
-                  <span className="w-8 h-8 rounded-lg bg-rose-500/10 flex items-center justify-center text-rose-500 shrink-0">
-                    <LogOut className="w-4 h-4" />
-                  </span>
-                  <div className="min-w-0">
-                    <div className="text-[14px] font-medium text-tg-text">Выйти из аккаунта</div>
-                    <div className="text-[12px] text-tg-muted mt-0.5">
-                      Вы вошли как @{me.username}
-                    </div>
-                  </div>
-                </div>
-                {!logoutConfirmOpen && (
-                  <button
-                    type="button"
-                    onClick={() => setLogoutConfirmOpen(true)}
-                    className="h-9 px-4 rounded-xl bg-rose-500/15 hover:bg-rose-500/20 text-rose-600 dark:text-rose-400 text-[13px] font-medium shrink-0 transition w-full sm:w-auto"
-                  >
-                    Выйти
-                  </button>
-                )}
-              </div>
-
-              {logoutConfirmOpen && (
-                <div className="p-3 rounded-xl bg-rose-500/10 border border-rose-500/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
-                  <span className="text-[13px] font-medium text-tg-text">
-                    Выйти из аккаунта @{me.username}?
-                  </span>
-                  <div className="flex items-center gap-2 shrink-0">
-                    <button
-                      type="button"
-                      onClick={() => setLogoutConfirmOpen(false)}
-                      className="flex-1 sm:flex-none h-8 px-3.5 rounded-lg glass-btn text-[12.5px] font-medium text-tg-text"
-                    >
-                      Отмена
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onLogout}
-                      className="flex-1 sm:flex-none h-8 px-3.5 rounded-lg bg-rose-500 hover:bg-rose-600 text-white text-[12.5px] font-medium transition"
-                    >
-                      Да, выйти
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </SettingsGroup>
-
           {isMobilePane && (
             <div className="pt-1 text-center text-[11.5px] text-tg-subtle">
               Quki Messenger · v3.5
@@ -2474,7 +2423,7 @@ export const SettingsView: React.FC<Props> = ({
           )}
         </div>
 
-        <div className="px-2.5 pt-2 pb-1 border-t border-tg-border/60 shrink-0">
+        <div className="px-2.5 pt-2 pb-2.5 border-t border-tg-border/60 shrink-0 space-y-2">
           <button
             type="button"
             onClick={() => setQuickLogoutOpen(true)}
@@ -2483,12 +2432,11 @@ export const SettingsView: React.FC<Props> = ({
             <LogOut className="w-[18px] h-[18px] shrink-0" />
             <span className="truncate">Выйти из аккаунта</span>
           </button>
-        </div>
-
-        <div className="px-4 py-2.5 border-t border-black/[0.06] dark:border-white/[0.07] flex items-center gap-2">
-          <QukiLogo size={20} className="rounded-md" />
-          <span className="text-[12px] font-medium text-tg-muted">Quki Messenger</span>
-          <span className="ml-auto text-[11px] text-tg-subtle">v3.5</span>
+          <div className="px-1.5 flex items-center gap-2">
+            <QukiLogo size={18} className="rounded-md" />
+            <span className="text-[12px] font-medium text-tg-muted">Quki Messenger</span>
+            <span className="ml-auto text-[11px] text-tg-subtle">v3.5</span>
+          </div>
         </div>
       </aside>
 

@@ -355,34 +355,13 @@ export const ChatWindow: React.FC<Props> = ({
               Выберите диалог слева или перейдите в нужное действие
             </p>
           </div>
-          <div className="grid grid-cols-2 gap-2 pt-1">
+          <div className="pt-1">
             <button
               type="button"
               onClick={onNewChat}
-              className="h-9 px-3 rounded-xl glass-btn-accent text-[12.5px] font-medium inline-flex items-center justify-center gap-1.5"
+              className="h-9 px-5 rounded-xl glass-btn-accent text-[13px] font-medium inline-flex items-center justify-center gap-1.5"
             >
-              <SquarePen className="w-3.5 h-3.5" /> Новый чат
-            </button>
-            <button
-              type="button"
-              onClick={onOpenSaved}
-              className="h-9 px-3 rounded-xl glass-btn text-[12.5px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
-            >
-              <Bookmark className="w-3.5 h-3.5 text-tg-accent" /> Избранное
-            </button>
-            <button
-              type="button"
-              onClick={onOpenFeed}
-              className="h-9 px-3 rounded-xl glass-btn text-[12.5px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
-            >
-              <Eye className="w-3.5 h-3.5" /> Лента
-            </button>
-            <button
-              type="button"
-              onClick={onOpenSettings}
-              className="h-9 px-3 rounded-xl glass-btn text-[12.5px] font-medium text-tg-text inline-flex items-center justify-center gap-1.5"
-            >
-              <Settings className="w-3.5 h-3.5" /> Настройки
+              <SquarePen className="w-4 h-4" /> Новый чат
             </button>
           </div>
         </div>
@@ -1205,33 +1184,37 @@ export const ChatWindow: React.FC<Props> = ({
                       </div>
                     )}
 
-                    {/* Video Circle renders directly as sleek round bubble + action button */}
+                    {/* Video Circle renders cleanly as round bubble; delete appears on hover/tap */}
                     {isVideoCircle ? (
-                      <div className="relative flex flex-col items-end gap-1">
-                        <div className="flex items-center gap-1.5">
-                          {(isOwn || ['owner', 'admin'].includes(chat.role)) && (
-                            <button
-                              type="button"
-                              aria-label="Удалить видеосообщение"
-                              title="Удалить видеосообщение"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                setActiveActionMsgId(null);
-                                setConfirmAction({ type: 'delete', msgId: m.id });
-                              }}
-                              className="w-8 h-8 rounded-full glass-btn flex items-center justify-center text-rose-500 hover:bg-tg-hover"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-                          <VideoCircleBubble
-                            url={m.media_url}
-                            duration={m.duration_sec}
-                            createdAt={m.created_at}
-                            isOut={isOut}
-                            isRead={m.is_read}
-                          />
-                        </div>
+                      <div
+                        className="relative flex items-center gap-1.5"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setActiveActionMsgId((cur) => (cur === m.id ? null : m.id));
+                        }}
+                      >
+                        <VideoCircleBubble
+                          url={m.media_url}
+                          duration={m.duration_sec}
+                          createdAt={m.created_at}
+                          isOut={isOut}
+                          isRead={m.is_read}
+                        />
+                        {(isOwn || ['owner', 'admin'].includes(chat.role)) && isActionOpen && (
+                          <button
+                            type="button"
+                            aria-label="Удалить видеосообщение"
+                            title="Удалить видеосообщение"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              setActiveActionMsgId(null);
+                              setConfirmAction({ type: 'delete', msgId: m.id });
+                            }}
+                            className={`absolute top-1 ${isOut ? '-left-9' : '-right-9'} w-8 h-8 rounded-full glass-popover flex items-center justify-center text-rose-500 hover:bg-tg-hover z-20`}
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        )}
                       </div>
                     ) : (
                       /* Liquid Glass Telegram Bubble (zero-blur specular glass for 60fps scroll) */
@@ -1661,7 +1644,7 @@ export const ChatWindow: React.FC<Props> = ({
                                 aria-label="Перезвонить"
                                 className="w-7 h-7 rounded-full bg-tg-accent/15 text-tg-accent flex items-center justify-center shrink-0"
                               >
-                                <Phone className="w-3.5 h-3.5" />
+                                {m.text.includes('Видео') ? <Video className="w-3.5 h-3.5" /> : <Phone className="w-3.5 h-3.5" />}
                               </button>
                             )}
                           </div>
@@ -1805,7 +1788,7 @@ export const ChatWindow: React.FC<Props> = ({
               onClick={() => startRecording('video_note')}
               className="h-10 px-5 rounded-full glass-btn-accent hover:brightness-105 text-[13.5px] font-medium flex items-center gap-1.5"
             >
-              <Send className="w-4 h-4" /> Отправить кружочек
+              <Send className="w-4 h-4" /> Отправить
             </button>
           </div>
         </div>
@@ -1859,7 +1842,7 @@ export const ChatWindow: React.FC<Props> = ({
                   type="button"
                   aria-label="Убрать вложение"
                   onClick={clearPendingMedia}
-                  className="text-tg-muted hover:text-tg-text p-1 shrink-0"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -1884,7 +1867,7 @@ export const ChatWindow: React.FC<Props> = ({
                     setEditingMsg(null);
                     if (editingMsg) setText(getDraft(chat.id));
                   }}
-                  className="text-tg-muted hover:text-tg-text p-1"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>

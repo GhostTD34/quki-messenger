@@ -317,6 +317,8 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
                   <button
                     key={em}
                     type="button"
+                    aria-label={`Отреагировать ${em}`}
+                    title={`Отреагировать ${em}`}
                     onClick={() => sendReply(em)}
                     className="w-9 h-9 rounded-full glass-dark-pill hover:bg-white/20 text-[18px] transition active:scale-90"
                   >
@@ -398,11 +400,12 @@ export const StoryViewer: React.FC<Props> = ({ me, groups, startGroupIndex, onCl
                 <span className="text-[14.5px] font-semibold">Просмотры ({viewers.length})</span>
                 <button
                   type="button"
+                  aria-label="Закрыть список просмотров"
                   onClick={() => {
                     setViewersOpen(false);
                     setPaused(false);
                   }}
-                  className="w-7 h-7 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text"
+                  className="w-8 h-8 rounded-full flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
                 >
                   <X className="w-4 h-4" />
                 </button>

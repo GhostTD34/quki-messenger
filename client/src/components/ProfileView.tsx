@@ -10,6 +10,7 @@ import {
   Layers,
   Megaphone,
   MessageCircle,
+  MoreHorizontal,
   Play,
   Plus,
   Send,
@@ -70,6 +71,7 @@ export const ProfileView: React.FC<Props> = ({
   const [tab, setTab] = useState<'posts' | 'channel' | 'saved'>(initialTab);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState(false);
+  const [profileMenuOpen, setProfileMenuOpen] = useState(false);
 
   const load = async (isCancelled?: () => boolean) => {
     setLoading(true);
@@ -283,36 +285,43 @@ export const ProfileView: React.FC<Props> = ({
               </button>
             </>
           ) : (
+            <div className="relative">
               <button
                 type="button"
-                onClick={async () => {
-                  try {
-                    const nextBlocked = !profile.is_blocked;
-                    await api(`/api/blocks/${profile.id}`, {
-                      method: nextBlocked ? 'POST' : 'DELETE',
-                    });
-                    setData((prev) =>
-                      prev ? { ...prev, profile: { ...prev.profile, is_blocked: nextBlocked } } : prev
-                    );
-                    onToast(nextBlocked ? 'Пользователь заблокирован' : 'Пользователь разблокирован');
-                  } catch (err: any) {
-                    onToast(err.message);
-                  }
-                }}
-                aria-label={profile.is_blocked ? 'Разблокировать' : 'Заблокировать'}
-                title={profile.is_blocked ? 'Разблокировать' : 'Заблокировать'}
-                className={`h-8 px-2.5 rounded-xl flex items-center gap-1 text-[12px] font-medium ${
-                  profile.is_blocked
-                    ? 'bg-rose-500/15 text-rose-500'
-                    : 'glass-btn text-tg-muted hover:text-rose-500'
-                }`}
+                onClick={() => setProfileMenuOpen((v) => !v)}
+                aria-label="Действия с профилем"
+                className="w-9 h-9 rounded-xl glass-btn flex items-center justify-center text-tg-muted hover:text-tg-text hover:bg-tg-hover"
               >
-                <Ban className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">
-                  {profile.is_blocked ? 'Разблокировать' : 'Чёрный список'}
-                </span>
+                <MoreHorizontal className="w-4 h-4" />
               </button>
-            )}
+              {profileMenuOpen && (
+                <div className="absolute right-0 top-full mt-1.5 w-48 glass-popover rounded-2xl py-1 z-50 text-[13px]">
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      setProfileMenuOpen(false);
+                      try {
+                        const nextBlocked = !profile.is_blocked;
+                        await api(`/api/blocks/${profile.id}`, {
+                          method: nextBlocked ? 'POST' : 'DELETE',
+                        });
+                        setData((prev) =>
+                          prev ? { ...prev, profile: { ...prev.profile, is_blocked: nextBlocked } } : prev
+                        );
+                        onToast(nextBlocked ? 'Пользователь заблокирован' : 'Пользователь разблокирован');
+                      } catch (err: any) {
+                        onToast(err.message);
+                      }
+                    }}
+                    className="w-full px-3.5 py-2 flex items-center gap-2 text-left hover:bg-tg-hover text-rose-500"
+                  >
+                    <Ban className="w-4 h-4 shrink-0" />
+                    <span>{profile.is_blocked ? 'Разблокировать' : 'Заблокировать'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          )}
           </div>
       </PageHeader>
 
@@ -506,22 +515,11 @@ export const ProfileView: React.FC<Props> = ({
           </div>
         </div>
 
-        {/* Clean Profile Navigation: show tabs ONLY when a channel is linked, or a compact bar when viewing Saved */}
+        {/* Clean Profile Navigation: show tabs ONLY when a channel is linked, or a simple heading when viewing Saved */}
         {tab === 'saved' ? (
-          <div className="border-t border-tg-border/60 px-3 sm:px-0 py-2.5 flex items-center justify-between gap-2">
-            <button
-              type="button"
-              onClick={() => setTab('posts')}
-              className="inline-flex items-center gap-1.5 text-[13px] font-medium text-tg-muted hover:text-tg-text transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Публикации</span>
-            </button>
-            <div className="inline-flex items-center gap-1.5 text-[13.5px] font-semibold text-tg-text">
-              <Bookmark className="w-4 h-4 text-tg-accent fill-current" />
-              <span>Сохранённое</span>
-            </div>
-            <div className="w-[96px]" aria-hidden="true" />
+          <div className="border-t border-tg-border/60 px-3 sm:px-0 py-3 flex items-center justify-center gap-1.5 text-[13px] font-semibold text-tg-text">
+            <Bookmark className="w-4 h-4 text-tg-accent fill-current" />
+            <span>Сохранённые публикации</span>
           </div>
         ) : linked_channel ? (
           <div className="border-t border-tg-border/60 px-3 sm:px-0 py-3 flex justify-center">
