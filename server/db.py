@@ -392,6 +392,7 @@ def _init_db_inner(conn: sqlite3.Connection):
     if count == 0:
         _seed_demo_data(conn)
     _ensure_dev_account(conn)
+    _ensure_test_account(conn)
 
 
 def _ensure_dev_account(conn: sqlite3.Connection):
@@ -441,6 +442,57 @@ def _ensure_dev_account(conn: sqlite3.Connection):
         cur.execute(
             "INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)",
             (crow["id"], dev_id, now),
+        )
+    conn.commit()
+
+
+def _ensure_test_account(conn: sqlite3.Connection):
+    """Idempotently ensure the permanent test account (login: me, password: 1) exists."""
+    cur = conn.cursor()
+    existing = cur.execute(
+        "SELECT id FROM users WHERE lower(username)='me' LIMIT 1"
+    ).fetchone()
+    if existing:
+        cur.execute(
+            "UPDATE users SET password_hash=?, email_verified=1, phone_verified=1 WHERE id=?",
+            (hash_password("1"), existing["id"]),
+        )
+        conn.commit()
+        return
+
+    now = int(time.time())
+    cur.execute(
+        """
+        INSERT INTO users(
+            username, display_name, first_name, last_name,
+            phone, email, phone_verified, email_verified, is_dev,
+            password_hash, bio, avatar_url, is_verified, theme_accent, last_seen, created_at
+        ) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+        """,
+        (
+            "me",
+            "Me",
+            "Me",
+            "",
+            "",
+            "me@quki.local",
+            1,
+            1,
+            0,
+            hash_password("1"),
+            "Тестовый аккаунт Quki",
+            "/assets/quki-logo.png",
+            0,
+            "blue",
+            now,
+            now,
+        ),
+    )
+    test_id = cur.lastrowid
+    for crow in cur.execute("SELECT id FROM chats WHERE type='channel' AND title='Quki Updates'").fetchall():
+        cur.execute(
+            "INSERT OR IGNORE INTO chat_members(chat_id, user_id, role, joined_at) VALUES (?,?,'member',?)",
+            (crow["id"], test_id, now),
         )
     conn.commit()
 
